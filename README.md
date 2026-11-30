@@ -1,7 +1,7 @@
 # asmeta
 
 A herdr plugin with no pane: it fills the Space sidebar with what each
-workspace is about. Each space gets two rows: `#PR descriptor` on top, then
+workspace is about. Each space gets two rows: the descriptor on top, then
 the ticket, the PR with its state, the aswork harness name and the parent ticket. The PR
 reads `pr#123`, then its state (`draft`, `merged`, `closed`; for an open PR
 its review: `approved`, `changes requested`, `review`) and what stands in
@@ -25,9 +25,9 @@ summary, then the task title, then the workspace label.
 
 An aswork coordinator space (a workspace whose pane sits in a task directory,
 `~/.claude/work/<KEY>/`) has no checkout; instead of a bare label its rows
-say `coord · <task title>` on top, then the deliverables summary
-(`3 rows · monorepo-front +1`), the parent task and, when the key is a Jira
-ticket, the KEY styled like any other ticket.
+say `<task title>` on top, then the deliverables summary
+(`3 deliverables · monorepo-front +1`), the parent task and, when the key is a Jira
+ticket (or the task links to a GitHub issue), the ticket styled like any other.
 
 ## Install
 
@@ -62,7 +62,8 @@ active account, as before. A rate limit backs off only its own account.
 
 To show the tokens, reference them in the sidebar rows of
 `~/.config/herdr/config.toml`: `$title`, `$desc`, `$ticket`, `$parent`, `$pr` (the whole
-`pr#123 approved, ci failed`), `$pr_state` (the state word alone), `$ref` and `$gone` ("deleted" on a space whose linked worktree was
+`pr#123 approved, ci failed`), `$pr_state` (the state word alone), `$ref`,
+`$harness`, `$harness_ref`, and `$gone` ("deleted" on a space whose linked worktree was
 removed; the rest of its row is kept as last published, with the ticket and PR
 recovered from local files when missing).
 
@@ -86,6 +87,7 @@ Environment variables, all optional:
 | `ASMETA_REGROUP` | `1` | `0` leaves the worktree order alone |
 | `ASMETA_CLAUDE_BIN` | `claude` on `PATH` | the CLI used for descriptors |
 | `ASMETA_LANG` | Spanish | the language descriptors are written in (`English`, `Português`...) |
+| `ASMETA_TICKET_KEYS` | unset | comma-separated project keys recognized in lower-case branch names |
 
 ## License
 

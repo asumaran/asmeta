@@ -21,9 +21,9 @@ from the bash prompt and keys (`promptVersion` 2).
 
 - Go, single module, one static binary, no TUI. Only dependency: `yaml.v3`
   (through `asdevconfig.go`).
-- `main.go`: CLI (`<workspace_id>`, `--all`, `--force`, `--regen`,
-  `-version`), `collect` (what a workspace is: checkout, branch, ticket, PR via
-  `gh pr view`, Jira), `describe`, `publish` (`workspace report-metadata`),
+- `main.go`: CLI (`<workspace_id>`, `--all`, `--force`, `--regen`, `--prs`,
+  `-version`), `collect` (what a workspace is: checkout, branch, ticket, PR from
+  the shared cache, Jira), `describe`, `publish` (`workspace report-metadata`),
   `workspaceFromEnv`, `loadSecrets`.
 - `prfetch.go`: the writer of the shared PR cache (`prs.json`, format and
   merge in the shared `prshare.go`): `collectPairs` (origin, upstream for a
