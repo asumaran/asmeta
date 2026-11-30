@@ -306,6 +306,8 @@ func TestFetchPRsSkipsUnresolvableAccount(t *testing.T) {
 // gitRepo makes a checkout on branch with origin at slug.
 func gitRepo(t *testing.T, slug, branch string) string {
 	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	dir := t.TempDir()
 	for _, args := range [][]string{
 		{"init", "-q", "-b", branch},

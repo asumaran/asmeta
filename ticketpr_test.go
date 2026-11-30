@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,3 +105,52 @@ func TestTicketPRFallback(t *testing.T) {
 
 const prOwnM = `[
  {"number":5,"url":"https://github.com/syftdata/m/pull/5","state":"OPEN","title":"own","baseRefName":"main","headRefName":"SYF2-6373","updatedAt":"2026-10-30T10:00:00Z","headRepository":{"nameWithOwner":"syftdata/m"}}]`
+
+// TestTicketSearchReusesTokenAndHonorsFreshRateLimit verifies that ticket
+// search reuses the token resolved by fetchPRs (at most one gh auth token
+// call per account per refresh) and skips an account that just hit a rate
+// limit in fetchPRs.
+func TestTicketSearchReusesTokenAndHonorsFreshRateLimit(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HERDR_PLUGIN_STATE_DIR", filepath.Join(root, "plugins", "asumaran.asmeta"))
+	stateDir, focusThrottle = stateDirFor("asmeta"), 120
+	ghMap(t, "syftdata alfredo-syft\notheracct other-user\n")
+
+	tokenCalls := map[string]int{}
+	oldToken := ghAuthToken
+	ghAuthToken = func(_ context.Context, account string) (string, error) {
+		tokenCalls[account]++
+		return "tok-" + account, nil
+	}
+	t.Cleanup(func() { ghAuthToken = oldToken })
+
+	repoOK := gitRepo(t, "syftdata/m", "SYF2-6373")
+	repoLim := gitRepo(t, "otheracct/r", "OTH-1")
+	list := wsList{}
+	list.Result.Workspaces = []wsEntry{
+		{ID: "w1", Label: "a", Worktree: &wsWorktree{CheckoutPath: repoOK, IsLinked: true, RepoRoot: repoOK}},
+		{ID: "w2", Label: "b", Worktree: &wsWorktree{CheckoutPath: repoLim, IsLinked: true, RepoRoot: repoLim}},
+	}
+	stub := &ghStub{
+		repos:    map[string]map[string]string{"syftdata/m": {}, "otheracct/r": {}},
+		searches: map[string]string{"repo:syftdata/m is:pr SYF2-6373": prCoder},
+		limited:  map[string]bool{"otheracct/r": true},
+	}
+	stubGH(t, stub)
+
+	changed := refreshPRs(list, refreshAlways)
+	if strings.Join(changed, " ") != "w1" {
+		t.Errorf("changed = %v, want [w1]", changed)
+	}
+	if tokenCalls["alfredo-syft"] != 1 {
+		t.Errorf("alfredo-syft token resolved %d times, want 1", tokenCalls["alfredo-syft"])
+	}
+	for _, c := range stub.calls {
+		for _, q := range c.searches {
+			if strings.Contains(q, "OTH-1") {
+				t.Errorf("rate-limited account should not run ticket search: %+v", c)
+			}
+		}
+	}
+	os.Remove(sharedPRFile())
+}

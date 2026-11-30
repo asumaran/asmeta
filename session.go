@@ -87,7 +87,10 @@ func firstPrompt(checkout string) string {
 		files, _ := filepath.Glob(filepath.Join(home, "projects", name, "*.jsonl"))
 		for _, f := range files {
 			text, at := sessionFirstPrompt(f)
-			if text != "" && (bestAt == "" || at < bestAt) {
+			if text == "" {
+				continue
+			}
+			if best == "" || (at != "" && (bestAt == "" || at < bestAt)) {
 				best, bestAt = text, at
 			}
 		}

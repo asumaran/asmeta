@@ -73,8 +73,6 @@ func planAI(w *workspace) aiPlan {
 	switch {
 	case w.prNum != "":
 		basis = "pr\n" + w.prTitle + "\n" + w.jiraSummary + "\n" + w.taskTitle
-		prefix := "#" + w.prNum + " "
-		p.limit = titleMax - utf8.RuneCountInString(prefix)
 	case w.ticket != "":
 		basis = "ticket\n" + w.branch + "\n" + w.ticket + "\n" + w.jiraSummary + "\n" + w.taskTitle
 		if !titled {

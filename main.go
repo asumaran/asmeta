@@ -161,14 +161,20 @@ type wsWorktree struct {
 	RepoRoot     string `json:"repo_root"`
 }
 
+type paneCache struct {
+	loaded bool
+	byWS   map[string]string
+}
+
 type wsList struct {
 	Result struct {
 		Workspaces []wsEntry `json:"workspaces"`
 	} `json:"result"`
+	panes *paneCache
 }
 
 func workspaceList() (wsList, error) {
-	var l wsList
+	l := wsList{panes: &paneCache{}}
 	out, err := herdrRun("workspace", "list")
 	if err != nil {
 		return l, err
@@ -176,11 +182,12 @@ func workspaceList() (wsList, error) {
 	return l, json.Unmarshal(out, &l)
 }
 
-// firstPaneCwd is the cwd of the first pane of a workspace.
-func firstPaneCwd(id string) string {
+// loadPaneCwds fetches the first non-empty cwd per workspace in one `herdr
+// pane list` call.
+func loadPaneCwds() map[string]string {
 	out, err := herdrRun("pane", "list")
 	if err != nil {
-		return ""
+		return nil
 	}
 	var l struct {
 		Result struct {
@@ -191,14 +198,30 @@ func firstPaneCwd(id string) string {
 		} `json:"result"`
 	}
 	if json.Unmarshal(out, &l) != nil {
-		return ""
+		return nil
 	}
+	byWS := map[string]string{}
 	for _, p := range l.Result.Panes {
-		if p.WorkspaceID == id && p.Cwd != "" {
-			return p.Cwd
+		if p.Cwd != "" {
+			if _, ok := byWS[p.WorkspaceID]; !ok {
+				byWS[p.WorkspaceID] = p.Cwd
+			}
 		}
 	}
-	return ""
+	return byWS
+}
+
+// firstPaneCwd is the cwd of the first pane of a workspace, memoized per
+// workspaceList when list carries a paneCache.
+func firstPaneCwd(list wsList, id string) string {
+	if list.panes != nil {
+		if !list.panes.loaded {
+			list.panes.byWS = loadPaneCwds()
+			list.panes.loaded = true
+		}
+		return list.panes.byWS[id]
+	}
+	return loadPaneCwds()[id]
 }
 
 // ---- what a workspace is ----
@@ -211,7 +234,7 @@ type workspace struct {
 	parent          string
 	prNum, prLabel  string
 	prState         string
-	prTitle, prBody string
+	prTitle         string
 	prBase          string
 	jiraSummary     string
 	jiraDesc        string
@@ -229,22 +252,26 @@ type workspace struct {
 // collect works out one workspace of a `workspace list`: its checkout and
 // branch (locate), its PR from the shared cache, its ticket from Jira.
 func collect(list wsList, id string) *workspace {
+	return collectWithPRs(list, id, loadSharedPRs())
+}
+
+// collectWithPRs is collect using an already-loaded shared PR cache.
+func collectWithPRs(list wsList, id string, prs sharedPRs) *workspace {
 	w := locate(list, id)
 	w.harness, w.harnessRef = harnessFor(w.id, orDefault(w.path, w.cwd))
 	if w.path == "" {
 		return w
 	}
 	w.taskTitle = taskTitleForRef(w.harnessRef)
-	resolvePR(w, loadSharedPRs())
+	resolvePR(w, prs)
 	if w.ticket != "" {
-		parent, kind := jiraParent(w.ticket)
+		parent, kind, summary, desc := jiraLoad(w.ticket)
 		// An epic is a container, not a sibling group: only real parents are shown.
 		if kind != "Epic" {
 			w.parent = parent
 		}
-		jiraTextFresh(w.ticket)
-		w.jiraSummary = readText(filepath.Join(stateDir, "summaries", w.ticket))
-		w.jiraDesc = readText(filepath.Join(stateDir, "descriptions", w.ticket))
+		w.jiraSummary = summary
+		w.jiraDesc = desc
 	}
 	return w
 }
@@ -273,7 +300,7 @@ func locate(list wsList, id string) *workspace {
 		// discovery): the first pane's cwd still tells which checkout it is.
 		// The cwd is kept even outside git: a coordinator space sits in
 		// ~/.claude/work/<KEY>, which is what its lineage record points at.
-		if cwd := firstPaneCwd(id); cwd != "" {
+		if cwd := firstPaneCwd(list, id); cwd != "" {
 			w.cwd = cwd
 			if top := gitOut(cwd, "rev-parse", "--show-toplevel"); top != "" {
 				w.path = top
@@ -360,7 +387,6 @@ func applyPR(w *workspace, pr sharedPR) {
 	w.prLabel, w.prState = prDisplay(pr)
 	w.prBase = chomp(pr.Base)
 	w.prTitle = chomp(pr.Title)
-	w.prBody = chomp(cutRunes(pr.Body, 1500))
 }
 
 // branchCommits are the subjects of the commits the branch adds over its base
@@ -747,8 +773,9 @@ func run(argv []string) int {
 		return 0
 	}
 
+	prs := loadSharedPRs()
 	for _, id := range ids {
-		w := collect(list, id)
+		w := collectWithPRs(list, id, prs)
 		p := planAI(w)
 		if p.key != "" && regen {
 			os.Remove(aiCache(p.key))

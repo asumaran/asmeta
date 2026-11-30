@@ -214,8 +214,8 @@ func regroup() {
 }
 
 // socketCall sends one request line and returns the first line of the
-// answer, "" when there is none within 5 seconds.
-func socketCall(sock string, req []byte) string {
+// answer, "" when there is none within 5 seconds. Tests may replace it.
+var socketCall = func(sock string, req []byte) string {
 	conn, err := net.DialTimeout("unix", sock, 5*time.Second)
 	if err != nil {
 		return ""

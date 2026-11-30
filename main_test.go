@@ -91,21 +91,21 @@ func TestPlanAIKeyAndPrompt(t *testing.T) {
 	defer func(f func() []string) { claudeHomes = f }(claudeHomes)
 	claudeHomes = func() []string { return nil }
 	w := &workspace{id: "w1", path: "/x", linked: true, branch: "feat/x", prNum: "12",
-		prTitle: "feat: añadir X", prBody: "body", jiraSummary: "Summary", jiraDesc: "Desc", ticket: "ESHOP-1"}
+		prTitle: "feat: añadir X", jiraSummary: "Summary", jiraDesc: "Desc", ticket: "ESHOP-1"}
 	p := planAI(w)
-	if p.limit != 36 {
-		t.Errorf("limit = %d, want 40 minus len(\"#12 \")", p.limit)
+	if p.limit != titleMax {
+		t.Errorf("limit = %d, want %d", p.limit, titleMax)
 	}
 	if !strings.HasPrefix(p.prompt, "Resume en un descriptor muy corto, en español,") ||
-		!strings.Contains(p.prompt, "como máximo 36 caracteres") ||
+		!strings.Contains(p.prompt, "como máximo 40 caracteres") ||
 		!strings.HasSuffix(p.prompt, "<datos>\nTítulo del PR: feat: añadir X\nTicket ESHOP-1: Summary\nBranch: feat/x\n</datos>") {
 		t.Errorf("prompt = %q", p.prompt)
 	}
-	// Bodies are not part of the descriptor: editing them rewords nothing.
+	// Ticket descriptions are not part of the descriptor when a title exists: editing them rewords nothing.
 	edited := *w
-	edited.prBody, edited.jiraDesc = "another body", "another description"
+	edited.jiraDesc = "another description"
 	if q := planAI(&edited); q.key != p.key || q.prompt != p.prompt {
-		t.Error("a PR body or ticket description edit must not change the key or the prompt")
+		t.Error("a ticket description edit must not change the key or the prompt")
 	}
 	retitled := *w
 	retitled.prTitle = "feat: añadir Y"
@@ -146,6 +146,8 @@ func TestPlanAIIntent(t *testing.T) {
 		`{"type":"user","timestamp":"2026-11-24T09:00:03Z","message":{"content":[{"type":"text","text":"quiero cerrar la excepción\nde auto mode en cd"}]}}` + "\n"
 	os.WriteFile(filepath.Join(dir, "b.jsonl"), []byte(later), 0o644)
 	os.WriteFile(filepath.Join(dir, "a.jsonl"), []byte(first), 0o644)
+	noTS := `{"type":"user","message":{"content":"sin timestamp"}}` + "\n"
+	os.WriteFile(filepath.Join(dir, "c.jsonl"), []byte(noTS), 0o644)
 
 	w := &workspace{id: "w1", path: checkout, linked: true, branch: "claude-automode"}
 	p := planAI(w)
@@ -382,5 +384,40 @@ func TestMaybeRenameAndReleaseLabel(t *testing.T) {
 	releaseLabel(nowhere)
 	if got := renames(); got != "" {
 		t.Errorf("no checkout, no folder to name it after: %q", got)
+	}
+}
+
+func TestPaneCacheRunsOnce(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "pane.log")
+	bin := filepath.Join(dir, "herdr")
+	script := "#!/bin/sh\n" +
+		"echo \"$@\" >> " + log + "\n" +
+		"if [ \"$1 $2\" = \"workspace list\" ]; then echo '{\"result\":{\"workspaces\":[{\"workspace_id\":\"w1\",\"label\":\"a\"},{\"workspace_id\":\"w2\",\"label\":\"b\"}]}}'; exit 0; fi\n" +
+		"echo '{\"result\":{\"panes\":[{\"workspace_id\":\"w1\",\"cwd\":\"/tmp/one\"},{\"workspace_id\":\"w2\",\"cwd\":\"/tmp/two\"}]}}'\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HERDR_BIN_PATH", bin)
+
+	list, err := workspaceList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := firstPaneCwd(list, "w1"); got != "/tmp/one" {
+		t.Fatalf("w1 cwd = %q", got)
+	}
+	if got := firstPaneCwd(list, "w2"); got != "/tmp/two" {
+		t.Fatalf("w2 cwd = %q", got)
+	}
+	if got := firstPaneCwd(list, "missing"); got != "" {
+		t.Fatalf("missing cwd = %q", got)
+	}
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(data), "pane list"); n != 1 {
+		t.Errorf("pane list ran %d times, want 1:\n%s", n, data)
 	}
 }

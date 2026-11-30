@@ -263,6 +263,9 @@ type prResult struct {
 	// accounts has an entry per account whose group actually queried;
 	// groups skipped by a backoff or a missing token leave none.
 	accounts map[string]prAccountResult
+	// tokens caches each account's resolved gh token for the duration of one
+	// refresh so follow-up ticket searches do not run `gh auth token` again.
+	tokens map[string]string
 }
 
 // prAccountResult is how one account's queries went.
@@ -335,7 +338,11 @@ func baseList(pairs []prPair) string {
 // a log line; a skipped or failed repo is left out of the result, so its
 // cached entries stay as they were.
 func fetchPRs(pairs []prPair, backoff map[string]time.Time) prResult {
-	res := prResult{checks: map[string]sharedPRCheck{}, accounts: map[string]prAccountResult{}}
+	res := prResult{
+		checks:   map[string]sharedPRCheck{},
+		accounts: map[string]prAccountResult{},
+		tokens:   map[string]string{},
+	}
 	orgs, def := loadGHAccounts()
 	groups, order := groupPairsByAccount(pairs, orgs, def)
 	for _, account := range order {
@@ -353,6 +360,7 @@ func fetchPRs(pairs []prPair, backoff map[string]time.Time) prResult {
 				continue
 			}
 			token = tok
+			res.tokens[account] = tok
 		}
 		res.accounts[account] = fetchGroup(account, token, group, res.checks)
 	}
@@ -463,11 +471,12 @@ const (
 func refreshPRs(list wsList, mode refreshMode) []string {
 	requested := time.Now()
 	ws := locateAll(list)
-	pairs := pairsFor(ws, loadSharedPRs())
+	initial := loadSharedPRs()
+	pairs := pairsFor(ws, initial)
 	if len(pairs) == 0 {
 		return nil
 	}
-	if mode == refreshIfStale && !prsStale(loadSharedPRs(), pairs, requested) {
+	if mode == refreshIfStale && !prsStale(initial, pairs, requested) {
 		return nil
 	}
 	unlock, err := lockSharedPRs(prLockWait)
@@ -497,7 +506,7 @@ func refreshPRs(list wsList, mode refreshMode) []string {
 	now := time.Now()
 	cur.merge(res.checks, now)
 	// Spaces still without a PR look one up by their ticket (ticketpr.go).
-	found := searchTicketPRs(ticketSearches(ws, cur, mode == refreshForced, now), backoff, res.accounts)
+	found := searchTicketPRs(ticketSearches(ws, cur, mode == refreshForced, now), backoff, res.accounts, res.tokens)
 	cur.merge(found.checks, time.Now())
 	for account, ar := range res.accounts {
 		switch {

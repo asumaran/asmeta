@@ -169,7 +169,7 @@ type ticketFound struct {
 // the PR query does (same map, tokens and backoff). Each account's outcome
 // is folded into accounts, so a rate limit backs that account off. A search
 // that answered is marked (ticketSearchFile) whether it found a PR or not.
-func searchTicketPRs(ss []ticketSearch, backoff map[string]time.Time, accounts map[string]prAccountResult) ticketFound {
+func searchTicketPRs(ss []ticketSearch, backoff map[string]time.Time, accounts map[string]prAccountResult, tokens map[string]string) ticketFound {
 	found := ticketFound{checks: map[string]sharedPRCheck{}}
 	if len(ss) == 0 {
 		return found
@@ -187,17 +187,27 @@ func searchTicketPRs(ss []ticketSearch, backoff map[string]time.Time, accounts m
 	}
 	sort.Strings(order)
 	for _, account := range order {
+		if accounts[account].rateLimited {
+			continue
+		}
 		if until, ok := backoff[account]; ok && time.Now().Before(until) {
 			continue
 		}
 		token := ""
 		if account != "" {
-			tok, err := ghAuthToken(context.Background(), account)
-			if err != nil {
-				logf("ticket pr search: %v", err)
-				continue
+			if tok, ok := tokens[account]; ok {
+				token = tok
+			} else {
+				tok, err := ghAuthToken(context.Background(), account)
+				if err != nil {
+					logf("ticket pr search: %v", err)
+					continue
+				}
+				token = tok
+				if tokens != nil {
+					tokens[account] = tok
+				}
 			}
-			token = tok
 		}
 		ar := accounts[account]
 		group := groups[account]

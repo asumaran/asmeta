@@ -18,6 +18,10 @@ import (
 
 const jiraTimeout = 8 * time.Second
 
+// jiraClient is the HTTP client used for Jira REST calls. Tests may replace
+// its Transport.
+var jiraClient = &http.Client{Timeout: jiraTimeout}
+
 // jiraStacks are the stacks with a Jira site, in config order; none when the
 // config is missing or does not parse.
 func jiraStacks() []stack {
@@ -47,7 +51,6 @@ func jiraIssue(ticket string) []byte {
 			rest = append(rest, s)
 		}
 	}
-	client := &http.Client{Timeout: jiraTimeout}
 	for _, s := range append(preferred, rest...) {
 		cred, err := resolveCredential(s)
 		if err != nil {
@@ -67,7 +70,7 @@ func jiraIssue(ticket string) []byte {
 		} else {
 			req.Header.Set("Authorization", "Bearer "+cred.secret)
 		}
-		resp, err := client.Do(req)
+		resp, err := jiraClient.Do(req)
 		if err != nil {
 			logf("jira %s returned 000 for %s", s.Name, ticket)
 			continue
@@ -132,22 +135,18 @@ func scalarString(n *jnode) string {
 	}
 }
 
-// jiraParent is the ticket's parent key and the parent's issue type, fetched
-// once.
-func jiraParent(ticket string) (key, kind string) {
-	path := filepath.Join(stateDir, "parents", ticket)
-	if _, err := os.Stat(path); err != nil {
+// jiraLoad ensures the ticket's parent, summary and description are cached
+// and fresh, fetching from Jira at most once per call.
+func jiraLoad(ticket string) (parent, kind, summary, desc string) {
+	parentPath := filepath.Join(stateDir, "parents", ticket)
+	summaryPath := filepath.Join(stateDir, "summaries", ticket)
+	descPath := filepath.Join(stateDir, "descriptions", ticket)
+	_, parentErr := os.Stat(parentPath)
+	age, summaryOK := fileAge(summaryPath)
+	_, descErr := os.Stat(descPath)
+	if parentErr != nil || !summaryOK || age >= jiraTTL || descErr != nil {
 		jiraFetch(ticket)
 	}
-	key, kind, _ = strings.Cut(readText(path), "\t")
-	return strings.TrimSpace(key), strings.TrimSpace(kind)
-}
-
-// jiraTextFresh refreshes the summary and description caches when either is
-// missing or the summary is older than jiraTTL.
-func jiraTextFresh(ticket string) {
-	age, ok := fileAge(filepath.Join(stateDir, "summaries", ticket))
-	if _, err := os.Stat(filepath.Join(stateDir, "descriptions", ticket)); !ok || age >= jiraTTL || err != nil {
-		jiraFetch(ticket)
-	}
+	parent, kind, _ = strings.Cut(readText(parentPath), "\t")
+	return strings.TrimSpace(parent), strings.TrimSpace(kind), readText(summaryPath), readText(descPath)
 }
