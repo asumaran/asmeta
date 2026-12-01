@@ -360,6 +360,16 @@ func TestMaybeRenameAndReleaseLabel(t *testing.T) {
 		t.Errorf("released once: %q", got)
 	}
 
+	// A label typed by hand on a space asmeta still owns stays, title change or not.
+	typed := &workspace{id: "w5", label: "wt", path: "/wt/e", linked: true}
+	maybeRename(typed, "a title")
+	renames()
+	typed.label = "[RC] a title"
+	maybeRename(typed, "another title")
+	if got := renames(); got != "" || typed.label != "[RC] a title" {
+		t.Errorf("a hand-typed label on a controlled space stays: %q, label %q", got, typed.label)
+	}
+
 	// A label typed by hand since is the user's.
 	hand := &workspace{id: "w2", label: "wt", path: "/wt/a", linked: true}
 	maybeRename(hand, "a title")

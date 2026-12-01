@@ -535,9 +535,14 @@ func renamedFile(id string) string {
 // whose title it owns (a linked worktree, an aswork task space) and never
 // touches the rest. A label that already matches is left alone: renaming it
 // again would cycle through the workspace.renamed hook. The label it set is
-// remembered, so releaseLabel can give it back later.
+// remembered, so releaseLabel can give it back later. A label typed by hand
+// after asmeta set one (it no longer matches the remembered one) is the
+// user's and stays, even while asmeta owns the space.
 func maybeRename(w *workspace, title string) {
 	if !controlled(w) || title == "" {
+		return
+	}
+	if own := readText(renamedFile(w.id)); own != "" && w.label != own {
 		return
 	}
 	if title != w.label {
