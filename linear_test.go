@@ -40,7 +40,7 @@ func TestLinearQuery(t *testing.T) {
 	if vars["k0"] != "SYF2-1" || vars["k1"] != `we"ird` || strings.Contains(q, `we"ird`) {
 		t.Errorf("keys travel as variables: %v\n%s", vars, q)
 	}
-	for _, want := range []string{"$k1: String!", "i1: issue(id: $k1)", "url state { name type }", "parent { identifier }", "attachments { nodes { url sourceType } }"} {
+	for _, want := range []string{"$k1: String!", "i1: issue(id: $k1)", "url priority priorityLabel state { name type }", "parent { identifier }", "attachments { nodes { url sourceType } }"} {
 		if !strings.Contains(q, want) {
 			t.Errorf("query lacks %q:\n%s", want, q)
 		}

@@ -544,10 +544,13 @@ func tokensFor(w *workspace, p aiPlan) map[string]string {
 	}
 }
 
-// reportArgs is the report-metadata command for a token set.
-func reportArgs(id string, tokens map[string]string) []string {
+// reportMax is how many tokens herdr takes in one report-metadata call.
+const reportMax = 16
+
+// reportArgs is the report-metadata command for the tokens named.
+func reportArgs(id string, tokens map[string]string, names []string) []string {
 	args := []string{"workspace", "report-metadata", id, "--source", source}
-	for _, name := range tokenNames {
+	for _, name := range names {
 		if v := tokens[name]; v != "" || name == "title" {
 			args = append(args, "--token", name+"="+v)
 		} else {
@@ -555,6 +558,28 @@ func reportArgs(id string, tokens map[string]string) []string {
 		}
 	}
 	return args
+}
+
+// reportCalls are the report-metadata commands that publish a whole token
+// set: herdr refuses a report of more than reportMax tokens, and a report
+// only touches the tokens it names, so the set goes in as many calls as it
+// needs.
+func reportCalls(id string, tokens map[string]string) [][]string {
+	var calls [][]string
+	for i := 0; i < len(tokenNames); i += reportMax {
+		calls = append(calls, reportArgs(id, tokens, tokenNames[i:min(i+reportMax, len(tokenNames))]))
+	}
+	return calls
+}
+
+// report publishes a token set, stopping at the first call herdr refuses.
+func report(id string, tokens map[string]string) error {
+	for _, args := range reportCalls(id, tokens) {
+		if err := herdrDo(args...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // publishedCache is where a workspace's last published token set lives.
@@ -655,7 +680,7 @@ func releaseLabel(w *workspace) {
 func publish(w *workspace, p aiPlan) {
 	releaseLabel(w)
 	tokens := tokensFor(w, p)
-	if err := herdrDo(reportArgs(w.id, tokens)...); err != nil {
+	if err := report(w.id, tokens); err != nil {
 		logf("report-metadata failed for %s: %v", w.id, err)
 		return
 	}
@@ -681,7 +706,7 @@ func replayPublished(list wsList) {
 		if len(tokens) == 0 {
 			continue
 		}
-		if err := herdrDo(reportArgs(row.ID, tokens)...); err != nil {
+		if err := report(row.ID, tokens); err != nil {
 			logf("replay failed for %s: %v", row.ID, err)
 			continue
 		}

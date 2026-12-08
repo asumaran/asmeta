@@ -189,7 +189,7 @@ func TestTokensForAndReportArgs(t *testing.T) {
 			t.Errorf("tokens[%q] = %q, want %q", name, tokens[name], v)
 		}
 	}
-	args := strings.Join(reportArgs("w1", tokens), " ")
+	args := strings.Join(reportArgs("w1", tokens, tokenNames), " ")
 	// what publish built before the token set was a value of its own
 	wantArgs := "workspace report-metadata w1 --source asumaran.asmeta" +
 		" --token title=quitar euskera --token desc=quitar euskera --token ticket=ESHOP-2562" +
@@ -228,7 +228,7 @@ func TestTokensForAndReportArgs(t *testing.T) {
 	}
 
 	bare := tokensFor(&workspace{id: "w2", label: "scratch"}, aiPlan{})
-	if got := strings.Join(reportArgs("w2", bare), " "); got != "workspace report-metadata w2 --source asumaran.asmeta"+
+	if got := strings.Join(reportArgs("w2", bare, tokenNames), " "); got != "workspace report-metadata w2 --source asumaran.asmeta"+
 		" --token title=scratch --clear-token desc --clear-token ticket --clear-token ticket_state --clear-token ticket_state_name --clear-token ticket_priority"+
 		" --clear-token ticket_url --clear-token parent"+
 		" --clear-token pr --clear-token pr_state --clear-token pr_url --clear-token ref"+
@@ -285,7 +285,7 @@ func TestPublishedCacheRoundTrip(t *testing.T) {
 	if got["title"] != tokens["title"] || got["ticket"] != tokens["ticket"] {
 		t.Errorf("got %v", got)
 	}
-	if strings.Join(reportArgs("w1", got), " ") != strings.Join(reportArgs("w1", tokens), " ") {
+	if strings.Join(reportArgs("w1", got, tokenNames), " ") != strings.Join(reportArgs("w1", tokens, tokenNames), " ") {
 		t.Error("a replay must say what the publish said")
 	}
 }
@@ -447,5 +447,26 @@ func TestPaneCacheRunsOnce(t *testing.T) {
 	}
 	if n := strings.Count(string(data), "pane list"); n != 1 {
 		t.Errorf("pane list ran %d times, want 1:\n%s", n, data)
+	}
+}
+
+// herdr refuses a report of more than 16 tokens: the set is split, every
+// token goes out exactly once.
+func TestReportCallsStayUnderTheLimit(t *testing.T) {
+	seen := 0
+	for _, args := range reportCalls("w1", map[string]string{"title": "x"}) {
+		n := 0
+		for _, a := range args {
+			if a == "--token" || a == "--clear-token" {
+				n++
+			}
+		}
+		if n == 0 || n > reportMax {
+			t.Errorf("a report of %d tokens", n)
+		}
+		seen += n
+	}
+	if seen != len(tokenNames) {
+		t.Errorf("reported %d tokens, want %d", seen, len(tokenNames))
 	}
 }

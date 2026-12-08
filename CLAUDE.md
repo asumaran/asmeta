@@ -151,6 +151,9 @@ without a migration, or every descriptor is generated again.
   the cache does not hold is asked by number (`pullRequest(number:)` alias,
   a pair with `number` and branch `#N`) in the regular query and lands as a
   regular branch; from then on `linearPairs` adds its branch as a pair.
+- herdr takes at most 16 tokens per `report-metadata` call and a call only
+  touches the tokens it names: `report` sends the set in chunks
+  (`reportCalls`). Adding a token never needs dropping another.
 - `$ticket` is the key alone; the Linear state code is its own token,
   `$ticket_state`, so the sidebar can color it by value. Readers still cut
   `$ticket` at a space (regroup does): v0.10.0 glued the code to the key.
