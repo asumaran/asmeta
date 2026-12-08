@@ -1,3 +1,10 @@
+## v0.10.0 (2026-12-08)
+
+* feat(linear): read Linear tickets and publish session and URL tokens (7535554)
+* fix(label): keep a hand-typed label on a space asmeta owns (baa53e1)
+* docs: sync README, manifest, and CLAUDE.md with current tokens (b482d4c)
+* fix: deduplicate Jira, PR search, and pane lookups and expand tests (f406851)
+
 ## v0.9.4 (2026-11-25)
 
 * fix(ai): build the descriptor from titles (342a040)
