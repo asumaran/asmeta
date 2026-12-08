@@ -14,7 +14,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -30,10 +32,15 @@ const (
 )
 
 // prPair is one branch to look up: the checkout's origin (head), where its
-// PRs are opened (base), the branch, and the workspaces on it.
+// PRs are opened (base), the branch, and the workspaces on it. A pair with a
+// number looks one PR up by its number instead (a PR Linear links to a
+// ticket that the cache does not hold yet): its branch is "#<number>", a
+// name no git branch has, and url is the PR's.
 type prPair struct {
 	head, base, branch string
 	ids                []string
+	number             int
+	url                string
 }
 
 // pairOf is the pair of a located workspace's own branch, false when it
@@ -91,7 +98,75 @@ func pairsOf(w *workspace, prs sharedPRs) []prPair {
 	if p, ok := deliverablePair(w); ok {
 		out = append(out, p)
 	}
+	out = append(out, linearPairs(w, prs)...)
 	if p, ok := ticketPair(w, prs); ok {
+		out = append(out, p)
+	}
+	return out
+}
+
+var rePRURL = regexp.MustCompile(`^https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)$`)
+
+// linearRepoPRs are the PRs Linear links to w's ticket that were opened in
+// w's base repo, with their numbers.
+func linearRepoPRs(w *workspace) (urls []string, numbers []int, base prPair) {
+	li := linearOf(w)
+	if li == nil || len(li.PRs) == 0 {
+		return nil, nil, prPair{}
+	}
+	base, ok := pairIn(w, "")
+	if !ok {
+		return nil, nil, prPair{}
+	}
+	for _, u := range li.PRs {
+		m := rePRURL.FindStringSubmatch(u)
+		if m == nil || strings.ToLower(m[1]) != base.base {
+			continue
+		}
+		n, _ := strconv.Atoi(m[2])
+		urls, numbers = append(urls, u), append(numbers, n)
+	}
+	return urls, numbers, base
+}
+
+// linearPRURL is the URL of the PR Linear links to w's ticket in w's repo:
+// among the ones the cache holds, an open one first, else the newest; "" when
+// the cache holds none.
+func linearPRURL(w *workspace, prs sharedPRs) string {
+	urls, _, _ := linearRepoPRs(w)
+	best, bestURL := sharedPR{}, ""
+	open := func(p sharedPR) bool { return p.State == "open" || p.State == "draft" }
+	for _, u := range urls {
+		pr, ok := prs.pull(u)
+		if !ok {
+			continue
+		}
+		if bestURL == "" || open(pr) && !open(best) ||
+			open(pr) == open(best) && pr.UpdatedAt.After(best.UpdatedAt) {
+			best, bestURL = pr, u
+		}
+	}
+	return bestURL
+}
+
+// linearPairs keep the PRs Linear links to w's ticket fresh: a PR the cache
+// holds is looked up by its branch (when it is not w's own), one it does not
+// hold yet by its number. Once fetched it lands in the cache as a regular
+// branch, as a ticket search's match does.
+func linearPairs(w *workspace, prs sharedPRs) []prPair {
+	urls, numbers, base := linearRepoPRs(w)
+	var out []prPair
+	for i, u := range urls {
+		if pr, ok := prs.pull(u); ok {
+			if pr.Head != w.branch && !prSkipBranch(pr.Head) {
+				if p, ok := pairIn(w, pr.Head); ok {
+					out = append(out, p)
+				}
+			}
+			continue
+		}
+		p := base
+		p.branch, p.number, p.url = "#"+strconv.Itoa(numbers[i]), numbers[i], u
 		out = append(out, p)
 	}
 	return out
@@ -189,18 +264,28 @@ func sharedOf(base string, n *prNode) sharedPR {
 }
 
 // prQuery builds one query for pairs: an alias per base repo (rN) and per
-// branch in it (bN), every value passed as a variable.
+// branch in it (bN), every value passed as a variable; a pair with a number
+// is a pullRequest(number:) alias (pN; the number, an int this code parsed,
+// is written in the query).
 func prQuery(pairs []prPair) (query string, vars map[string]string, alias map[string][2]string) {
 	vars = map[string]string{}
-	alias = map[string][2]string{} // "rN.bM" -> base, branch
+	alias = map[string][2]string{} // "rN.bM" or "rN.pM" -> base, branch
 	repos := map[string][]string{}
+	numbers := map[string]map[string]int{} // base -> "#N" -> N
 	var bases []string
 	for _, p := range pairs {
 		if _, ok := repos[p.base]; !ok {
 			bases = append(bases, p.base)
+			repos[p.base] = nil
 		}
 		if !contains(repos[p.base], p.branch) {
 			repos[p.base] = append(repos[p.base], p.branch)
+		}
+		if p.number > 0 {
+			if numbers[p.base] == nil {
+				numbers[p.base] = map[string]int{}
+			}
+			numbers[p.base][p.branch] = p.number
 		}
 	}
 	sort.Strings(bases)
@@ -212,6 +297,12 @@ func prQuery(pairs []prPair) (query string, vars map[string]string, alias map[st
 		fmt.Fprintf(&decl, "$o%d: String!, $n%d: String!, ", r, r)
 		fmt.Fprintf(&body, "  r%d: repository(owner: $o%d, name: $n%d) {\n", r, r, r)
 		for _, branch := range repos[base] {
+			if n, ok := numbers[base][branch]; ok {
+				fmt.Fprintf(&body, "    p%d: pullRequest(number: %d) { "+prNodeFields+" }\n", b, n)
+				alias[fmt.Sprintf("r%d.p%d", r, b)] = [2]string{base, branch}
+				b++
+				continue
+			}
 			vars[fmt.Sprintf("b%d", b)] = branch
 			fmt.Fprintf(&decl, "$b%d: String!, ", b)
 			fmt.Fprintf(&body, "    b%d: pullRequests(headRefName: $b%d, first: 10, states: [OPEN, MERGED, CLOSED], orderBy: {field: CREATED_AT, direction: DESC}) {\n"+
@@ -379,7 +470,7 @@ func fetchGroup(account, token string, pairs []prPair, checks map[string]sharedP
 		out, stderr, err := ghGraphQL(ctx, query, vars, token)
 		cancel()
 		var resp struct {
-			Data   map[string]map[string]*struct{ Nodes []prNode } `json:"data"`
+			Data   map[string]map[string]json.RawMessage `json:"data"`
 			Errors []struct {
 				Type    string `json:"type"`
 				Message string `json:"message"`
@@ -406,8 +497,35 @@ func fetchGroup(account, token string, pairs []prPair, checks map[string]sharedP
 				noAccess[ab[0]] = true
 				continue
 			}
-			conn := repo[b]
-			if conn == nil {
+			raw, ok := repo[b]
+			if !ok {
+				continue
+			}
+			if strings.HasPrefix(b, "p") {
+				// one PR by its number: kept only when its head is the
+				// pair's origin, then cached under its own branch
+				var n *prNode
+				if json.Unmarshal(raw, &n) != nil {
+					continue
+				}
+				ar.ok = true
+				for _, p := range chunk {
+					if p.base != ab[0] || p.branch != ab[1] || n == nil || n.URL == "" ||
+						n.HeadRepository == nil || strings.ToLower(n.HeadRepository.NameWithOwner) != p.head {
+						continue
+					}
+					c, ok := checks[p.head]
+					if !ok {
+						c = sharedPRCheck{Branches: map[string]string{}, Pulls: map[string]sharedPR{}}
+						checks[p.head] = c
+					}
+					c.Branches[n.HeadRefName] = n.URL
+					c.Pulls[n.URL] = sharedOf(p.base, n)
+				}
+				continue
+			}
+			var conn *struct{ Nodes []prNode }
+			if json.Unmarshal(raw, &conn) != nil || conn == nil {
 				continue
 			}
 			ar.ok = true
@@ -449,7 +567,14 @@ func firstLineOf(s string) string {
 
 // prFacts is what a workspace shows of its PR, to tell which ones changed.
 func prFacts(s sharedPRs, p prPair) string {
-	pr, _, _ := s.branch(p.head, p.branch)
+	var pr *sharedPR
+	if p.number > 0 {
+		if got, ok := s.pull(p.url); ok {
+			pr = &got
+		}
+	} else {
+		pr, _, _ = s.branch(p.head, p.branch)
+	}
 	if pr == nil {
 		return ""
 	}
@@ -469,8 +594,12 @@ const (
 // returns the workspaces whose PR changed. Requests that arrive while a
 // refresh runs wait for it and use its answer instead of querying again.
 func refreshPRs(list wsList, mode refreshMode) []string {
+	return refreshPRsFor(locateAll(list), mode)
+}
+
+// refreshPRsFor is refreshPRs for already located workspaces (locateAll).
+func refreshPRsFor(ws []*workspace, mode refreshMode) []string {
 	requested := time.Now()
-	ws := locateAll(list)
 	initial := loadSharedPRs()
 	pairs := pairsFor(ws, initial)
 	if len(pairs) == 0 {
@@ -538,6 +667,12 @@ func refreshPRs(list wsList, mode refreshMode) []string {
 // prsStale: some pair was never checked, or not within the focus throttle.
 func prsStale(s sharedPRs, pairs []prPair, now time.Time) bool {
 	for _, p := range pairs {
+		if p.number > 0 {
+			if _, ok := s.pull(p.url); !ok {
+				return true
+			}
+			continue
+		}
 		_, checked, at := s.branch(p.head, p.branch)
 		if !checked || now.Sub(at) >= time.Duration(focusThrottle)*time.Second {
 			return true

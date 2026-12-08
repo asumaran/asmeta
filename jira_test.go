@@ -69,6 +69,15 @@ func TestJiraLoadCloudAndServerAndNoDoubleFetch(t *testing.T) {
 	if cloudHits.Load() != 1 || serverHits.Load() != 0 {
 		t.Errorf("preferred stack only: cloud=%d server=%d", cloudHits.Load(), serverHits.Load())
 	}
+	if got := jiraURL("ESHOP-10"); got != "https://cloud.example/browse/ESHOP-10" {
+		t.Errorf("the browse URL of the stack that had it: %q", got)
+	}
+	if got := jiraURL("ESHOP-11"); got != "https://cloud.example/browse/ESHOP-11" {
+		t.Errorf("never fetched: the stack whose default project matches: %q", got)
+	}
+	if got := jiraURL("NOPE-1"); got != "" {
+		t.Errorf("no stack knows it: %q", got)
+	}
 	// Cached call hits neither server.
 	jiraLoad("ESHOP-10")
 	if cloudHits.Load() != 1 {

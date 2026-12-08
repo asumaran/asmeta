@@ -7,8 +7,9 @@ Guidance for working in this repository.
 `asmeta` is a herdr plugin with no pane: herdr runs it from hooks (server
 startup, `workspace.created`, `worktree.opened`, `workspace.focused`,
 `workspace.renamed`) and actions, and it reports Space sidebar tokens for each
-workspace (`$title`, `$desc`, `$ticket`, `$parent`, `$pr`, `$pr_state`,
-`$ref`, `$gone`), then sorts each repo's linked worktrees by parent ticket, ticket and
+workspace (`$title`, `$desc`, `$ticket`, `$ticket_state`, `$ticket_url`,
+`$parent`, `$pr`, `$pr_state`, `$pr_url`, `$ref`, `$harness`, `$harness_ref`,
+`$session`, `$session_id`, `$gone`), then sorts each repo's linked worktrees by parent ticket, ticket and
 PR. It is part of the `as` family of herdr plugins (asgoto, asgotopr,
 asgotoissues...); asgoto searches its `$desc` token.
 
@@ -44,7 +45,16 @@ from the bash prompt and keys (`promptVersion` 2).
   silent nil map, unreadable = logged once per refresh), `accountFor`, and
   `ghAuthToken` (`gh auth token -u`, 10s timeout, injectable package var).
 - `jira.go`: one ticket's parent, summary and description, cached as plain
-  text in `parents/`, `summaries/`, `descriptions/` of the state dir.
+  text in `parents/`, `summaries/`, `descriptions/` of the state dir, and its
+  browse URL (`urls/`, `jiraURL`).
+- `linear.go`: Linear tickets (`linearTicket`: `LINEAR_API_KEY` set and the
+  origin org in a stack with a `linear:` block, decoded here because this
+  copy of `asdevconfig.go` predates `HasLinear`), `refreshLinear` (one
+  aliased GraphQL query for every stale ticket, `linear/<KEY>.json`,
+  `ASMETA_LINEAR_TTL_SECONDS`), `linearAbbrev` (state codes).
+- `harness.go` also reads each workspace's Claude session from the same
+  `herdr agent list` call (`sessionFor`: the `claude` agent with the highest
+  `state_change_seq`).
 - `ai.go`: the descriptor: `planAI` (cache key and prompt), `taggedDescriptor`
   and `cleanDescriptor` (the answer), `generate` (`claude -p`, Haiku, one
   retry), the queue (`queue/`) and its lock (`ai.flock`, a kernel `flock`,
@@ -80,7 +90,10 @@ out by `statedir.go` when run by hand): `ai/<key>` (descriptor),
 throttle), `published/<workspace id>.json` (last published token set, replayed
 on startup before any network work), `ticketprs/<head>_<KEY>` (last ticket PR search), `renamed/<workspace id>` (the label
 asmeta gave a space it controls, given back when it stops controlling it),
-`ai.flock`, `prs.json` and `prs.lock` (the shared PR cache). The layout is the bash plugin's; do not rename files
+`ai.flock`, `prs.json` and `prs.lock` (the shared PR cache), `urls/` (Jira
+browse URL per ticket), `linear/<KEY>.json` (a Linear ticket: title, url,
+state, state type, parent, PR URLs; `found: false` for a key Linear does not
+know). The layout is the bash plugin's; do not rename files
 without a migration, or every descriptor is generated again.
 
 ## Behaviour that is not obvious
@@ -89,8 +102,8 @@ without a migration, or every descriptor is generated again.
   Bump `promptVersion` when the prompt changes. A language other than Spanish
   (`ASMETA_LANG`) adds `lang=` to the basis.
 - The descriptor sums up titles, in this order of what exists: the PR title,
-  the ticket summary and the aswork task title (`taskTitleForRef`, the only
-  title of a Linear ticket without a PR). Only with none of them: the
+  the ticket summary (Jira's, or the Linear title) and the aswork task title
+  (`taskTitleForRef`). Only with none of them: the
   `HANDOFF.md` heading or the first session prompt (`session.go`), and
   failing that the commits. PR bodies never enter the prompt or the key: a
   long body made Haiku comment on the rules instead of answering, and every
@@ -133,6 +146,19 @@ without a migration, or every descriptor is generated again.
   15 minutes (`ticketprs/` marks, `--force` ignores them). The match lands in
   `prs.json` as a regular branch; from then on `ticketPair` makes it a pair
   of the space and the regular query keeps it fresh, with no search.
+- A Linear ticket's PRs (its GitHub attachments, in the space's base repo)
+  come after the deliverable and before the ticket search in `resolvePR`. One
+  the cache does not hold is asked by number (`pullRequest(number:)` alias,
+  a pair with `number` and branch `#N`) in the regular query and lands as a
+  regular branch; from then on `linearPairs` adds its branch as a pair.
+- `$ticket` carries the Linear state code after the key (`SYF2-6837 PROG`);
+  `$ticket_state` has it alone. Anything that reads `$ticket` as a key must
+  cut at the space (regroup does).
+- `$pr_url` follows `$pr`: a main checkout with a merged or closed PR clears
+  both. A gone space keeps `$ticket_url` and `$pr_url` with the rest, and
+  clears `$session`/`$session_id`.
+- The identity (`identity/<id>`) includes the Claude session id, so a
+  `/clear` shows on the next focus despite the throttle.
 - Focus events are throttled per workspace (`last/`); focus and rename never
   regroup.
 - A linked worktree whose checkout is gone (`os.IsNotExist` on the stat of

@@ -120,3 +120,32 @@ func TestHarnessFor(t *testing.T) {
 		t.Errorf("w1 with no live agents: got %q", name)
 	}
 }
+
+func TestParseAgentListSessions(t *testing.T) {
+	out := []byte(`{"result":{"agents":[
+ {"name":"wk_a","agent":"claude","workspace_id":"w1","agent_session":{"value":"old-session"},"state_change_seq":10},
+ {"agent":"claude","workspace_id":"w1","agent_session":{"value":"4f2a9c1e-aaaa-bbbb"},"state_change_seq":42},
+ {"agent":"codex","workspace_id":"w1","agent_session":{"value":"not-claude"},"state_change_seq":99},
+ {"agent":"claude","workspace_id":"w2","agent_session":{"value":""},"state_change_seq":5},
+ {"agent":"claude","workspace_id":"w3","agent_session":{"value":"s3"},"state_change_seq":1}]}}`)
+	names, sessions := parseAgentList(out)
+	if !names["wk_a"] || len(names) != 1 {
+		t.Errorf("names = %v", names)
+	}
+	if sessions["w1"] != "4f2a9c1e-aaaa-bbbb" || sessions["w3"] != "s3" {
+		t.Errorf("the claude agent with the latest state change wins: %v", sessions)
+	}
+	if _, ok := sessions["w2"]; ok {
+		t.Error("an agent without a session id names none")
+	}
+	if n, s := parseAgentList([]byte("{")); n != nil || s != nil {
+		t.Error("an unreadable answer is nil")
+	}
+
+	oldLive, oldSessions, oldRead := liveAgents, agentSessions, liveAgentsRead
+	liveAgents, agentSessions, liveAgentsRead = names, sessions, true
+	t.Cleanup(func() { liveAgents, agentSessions, liveAgentsRead = oldLive, oldSessions, oldRead })
+	if got := sessionFor("w1"); got != "4f2a9c1e-aaaa-bbbb" || shortSession(got) != "4f2a9c1e" {
+		t.Errorf("sessionFor = %q", got)
+	}
+}

@@ -2,14 +2,16 @@
 
 A herdr plugin with no pane: it fills the Space sidebar with what each
 workspace is about. Each space gets two rows: the descriptor on top, then
-the ticket, the PR with its state, the aswork harness name and the parent ticket. The PR
+the ticket (with its state when it is a Linear one: `SYF2-6837 PROG`), the PR
+with its state, the Claude session of the space and the parent ticket. The PR
 reads `pr#123`, then its state (`draft`, `merged`, `closed`; for an open PR
 its review: `approved`, `changes requested`, `review`) and what stands in
 its way while open (`conflicts`, `ci failed`, `ci pending`), so a row says
 `pr#123 approved` or `pr#123 review, ci failed`. A space whose branch
 has no PR but which an aswork worker names (`$harness_ref` = `KEY#ID`) shows
 the PR of that deliverable's branch, read from the task's `TASK.md`. Failing
-both, a space with a ticket shows a PR of its repo opened from another branch
+both, a Linear ticket shows the PR Linear links to it in the space's repo, and
+failing that a space with a ticket shows a PR of its repo opened from another branch
 that names the ticket (an agent's `coder/syf2-6373-...` for a space on
 `SYF2-6373`). Inside each repo,
 linked worktrees are sorted by parent ticket, ticket and PR number, so the
@@ -61,11 +63,18 @@ longer decides what the sidebar sees. Without the file, everything runs as the
 active account, as before. A rate limit backs off only its own account.
 
 To show the tokens, reference them in the sidebar rows of
-`~/.config/herdr/config.toml`: `$title`, `$desc`, `$ticket`, `$parent`, `$pr` (the whole
-`pr#123 approved, ci failed`), `$pr_state` (the state word alone), `$ref`,
-`$harness`, `$harness_ref`, and `$gone` ("deleted" on a space whose linked worktree was
-removed; the rest of its row is kept as last published, with the ticket and PR
-recovered from local files when missing).
+`~/.config/herdr/config.toml`: `$title`, `$desc`, `$ticket` (`SYF2-6837 PROG`
+for a Linear ticket), `$ticket_state` (the state code alone), `$ticket_url`
+(the Linear issue or the Jira browse URL), `$parent`, `$pr` (the whole
+`pr#123 approved, ci failed`), `$pr_state` (the state word alone), `$pr_url`
+(the URL of that PR), `$ref`, `$harness`, `$harness_ref`, `$session` (the
+first 8 characters of the Claude session id of the space's `claude` agent,
+the most recently active one when there are several), `$session_id` (the
+whole id), and `$gone` ("deleted" on a space whose linked worktree was
+removed; the rest of its row is kept as last published, the session cleared,
+with the ticket and PR recovered from local files when missing). The last
+published set of each space is also in `published/<workspace id>.json` of the
+plugin's state directory, for other tools to read.
 
 ## Jira
 
@@ -76,6 +85,22 @@ Parent tickets and summaries come from Jira, using the stacks in
 the Jira host, else from the environment variable named in `api_token_env`.
 Without that file, Jira is skipped. `ASDEV_CONFIG` points at another file.
 
+## Linear
+
+The tickets of a repo whose `origin` org belongs to a stack with a `linear:`
+block (and `github.org`/`orgs`) come from Linear instead: title (what the
+descriptor sums up), state, parent, URL and the PRs Linear's GitHub
+integration attached. It reads the GraphQL API with a personal API key
+(Linear: Settings > Security & access > Personal API keys, read-only is
+enough) in `LINEAR_API_KEY`, which asmeta also reads from `~/.secrets`. One
+query per refresh asks every stale ticket; answers are cached in
+`linear/<KEY>.json`. Without the key Linear is off and those tickets go
+through Jira as before.
+
+State codes: `TRI` (triage), `BLOG` (backlog), `TODO` (unstarted), `PROG`
+(started), `REV` (started, named like a review), `DONE` (completed), `CANC`
+(canceled, duplicate).
+
 ## Settings
 
 Environment variables, all optional:
@@ -84,6 +109,7 @@ Environment variables, all optional:
 |---|---|---|
 | `ASMETA_FOCUS_THROTTLE_SECONDS` | `120` | minimum time between focus refreshes of one workspace |
 | `ASMETA_SUMMARY_TTL_SECONDS` | `21600` | how long a cached Jira summary is kept |
+| `ASMETA_LINEAR_TTL_SECONDS` | `600` | how long a cached Linear ticket is kept (`--force` ignores it) |
 | `ASMETA_REGROUP` | `1` | `0` leaves the worktree order alone |
 | `ASMETA_CLAUDE_BIN` | `claude` on `PATH` | the CLI used for descriptors |
 | `ASMETA_LANG` | Spanish | the language descriptors are written in (`English`, `Português`...) |

@@ -69,3 +69,14 @@ func TestRegroupSocketCallAndDisable(t *testing.T) {
 		t.Errorf("workspace_ids = %v, want [w1 w2]", ids)
 	}
 }
+
+func TestKeyOfIgnoresTheTicketState(t *testing.T) {
+	a := keyOf(wsEntry{Label: "a", Tokens: map[string]string{"ticket": "SYF2-6837 PROG"}})
+	b := keyOf(wsEntry{Label: "b", Tokens: map[string]string{"ticket": "SYF2-640 DONE"}})
+	if a.ticketNum != 6837 || *a.ticketProj != "SYF2" || a.groupNum != 6837 {
+		t.Errorf("the state code is not part of the key: %+v", a)
+	}
+	if !b.less(a) {
+		t.Error("SYF2-640 sorts before SYF2-6837 whatever their states")
+	}
+}

@@ -53,11 +53,34 @@ var lineageRecords []lineageRecord
 
 // liveAgents is the set of agent names herdr lists, read once per run with
 // the records; nil when herdr could not be read (then no record is dropped).
-// Tests set both before calling harnessFor.
+// agentSessions is, per workspace, the Claude session id of its most
+// recently active claude agent, from the same `herdr agent list` call.
+// Tests set them and liveAgentsRead before calling harnessFor or sessionFor.
 var (
 	liveAgents     map[string]bool
+	agentSessions  map[string]string
 	liveAgentsRead bool
 )
+
+// ensureAgents reads `herdr agent list` once per run.
+func ensureAgents() {
+	if !liveAgentsRead {
+		liveAgents, agentSessions = loadLiveAgents()
+		liveAgentsRead = true
+	}
+}
+
+// sessionFor is the Claude session id (a UUID) of the workspace's claude
+// agent, the one with the latest state change when there are several; ""
+// when it has none or herdr could not be read.
+func sessionFor(wsID string) string {
+	ensureAgents()
+	return agentSessions[wsID]
+}
+
+// shortSession is the first 8 characters of a session id: enough to name it
+// ("read session 4f2a9c1e" resolves through projects/*/4f2a9c1e*.jsonl).
+func shortSession(id string) string { return cutRunes(id, 8) }
 
 // harnessFor is the worker name and task ref of the lineage record whose
 // agent sits in the workspace wsID (or, for a record that does not name a
@@ -70,9 +93,7 @@ var (
 // handle count as workers.
 func harnessFor(wsID, dir string) (name, ref string) {
 	if lineageRecords == nil {
-		if !liveAgentsRead {
-			liveAgents, liveAgentsRead = loadLiveAgents(), true
-		}
+		ensureAgents()
 		lineageRecords = loadLineage()
 	}
 	if r := pickRecord(func(r lineageRecord) bool {
@@ -120,29 +141,55 @@ func betterRecord(a, b lineageRecord) bool {
 }
 
 // loadLiveAgents is the set of names of the agents herdr lists right now
-// (unnamed agents add nothing); nil when herdr did not answer.
-func loadLiveAgents() map[string]bool {
+// (unnamed agents add nothing) and the session of each workspace's claude
+// agent (agentSessionsOf); both nil when herdr did not answer.
+func loadLiveAgents() (map[string]bool, map[string]string) {
 	out, err := herdrRun("agent", "list")
 	if err != nil {
-		return nil
+		return nil, nil
 	}
+	return parseAgentList(out)
+}
+
+// herdrAgent is one agent of `herdr agent list`.
+type herdrAgent struct {
+	Name         string `json:"name"`
+	Agent        string `json:"agent"`
+	WorkspaceID  string `json:"workspace_id"`
+	AgentSession struct {
+		Value string `json:"value"`
+	} `json:"agent_session"`
+	StateChangeSeq int64 `json:"state_change_seq"`
+}
+
+// parseAgentList reads an agent list answer: the live names, and per
+// workspace the session of its claude agent with the highest
+// state_change_seq.
+func parseAgentList(out []byte) (map[string]bool, map[string]string) {
 	var l struct {
 		Result struct {
-			Agents []struct {
-				Name string `json:"name"`
-			} `json:"agents"`
+			Agents []herdrAgent `json:"agents"`
 		} `json:"result"`
 	}
 	if json.Unmarshal(out, &l) != nil {
-		return nil
+		return nil, nil
 	}
 	names := map[string]bool{}
+	sessions := map[string]string{}
+	best := map[string]int64{}
 	for _, a := range l.Result.Agents {
 		if a.Name != "" {
 			names[a.Name] = true
 		}
+		if a.Agent != "claude" || a.WorkspaceID == "" || a.AgentSession.Value == "" {
+			continue
+		}
+		if seq, ok := best[a.WorkspaceID]; !ok || a.StateChangeSeq > seq {
+			best[a.WorkspaceID] = a.StateChangeSeq
+			sessions[a.WorkspaceID] = a.AgentSession.Value
+		}
 	}
-	return names
+	return names, sessions
 }
 
 // loadLineage reads every top-level lineage record. The glob skips archive/

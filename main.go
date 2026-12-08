@@ -15,7 +15,11 @@
 // the number, the state and what stands in the way, prlabel.go; kept for
 // sorting; a main checkout only shows it while the PR is open or draft),
 // $pr_state (draft, merged, closed, approved, changes requested or in
-// review), $ref (a coordinator space's deliverables summary; a git
+// review), $ticket_state (the short code of a Linear ticket's state, also
+// glued to $ticket: "SYF2-6837 PROG"), $ticket_url (the Linear issue or Jira
+// browse URL), $pr_url (the URL of the PR $pr names), $session / $session_id
+// (the first 8 characters and the whole Claude session id of the space's
+// claude agent, harness.go), $ref (a coordinator space's deliverables summary; a git
 // branch is herdr's own `branch` token, which follows the pane's cwd on its
 // own and so never goes stale), and $harness /
 // $harness_ref (the aswork worker name and task ref of the lineage record
@@ -34,7 +38,9 @@
 // plugin writes with one GitHub query for every workspace: prfetch.go,
 // prshare.go), Jira REST (parent,
 // summary, description; stacks from ~/.claude/asdev.local.md, the same file
-// asdev / asgotoissues read) and `claude -p` (Haiku) for the descriptor.
+// asdev / asgotoissues read), Linear GraphQL for the tickets of a stack with
+// a `linear:` block (title, state, parent, linked PRs; linear.go) and
+// `claude -p` (Haiku) for the descriptor.
 //
 // The descriptor is stable: it sums up the titles of the PR, the ticket and
 // the aswork task, and changes only when one of them does. A space with no
@@ -236,8 +242,14 @@ type workspace struct {
 	prState         string
 	prTitle         string
 	prBase          string
-	jiraSummary     string
+	prURL           string
+	jiraSummary     string // the ticket's title, from Jira or Linear
 	jiraDesc        string
+	ticketState     string // the short code of a Linear ticket's state (linearAbbrev)
+	ticketURL       string
+	sessionID       string // the Claude session of the space's claude agent
+	linearIssue     *linearIssue
+	linearRead      bool   // linearIssue was looked up (linearOf)
 	taskTitle       string // the aswork task's title, by the harness ref
 	harness         string
 	harnessRef      string
@@ -257,14 +269,25 @@ func collect(list wsList, id string) *workspace {
 
 // collectWithPRs is collect using an already-loaded shared PR cache.
 func collectWithPRs(list wsList, id string, prs sharedPRs) *workspace {
-	w := locate(list, id)
+	w := locateWithSession(list, id)
 	w.harness, w.harnessRef = harnessFor(w.id, orDefault(w.path, w.cwd))
 	if w.path == "" {
 		return w
 	}
 	w.taskTitle = taskTitleForRef(w.harnessRef)
 	resolvePR(w, prs)
-	if w.ticket != "" {
+	switch {
+	case w.ticket == "":
+	case linearTicket(w):
+		// A Linear ticket never goes to Jira; until its first fetch it has
+		// no title, state nor URL.
+		if li := linearOf(w); li != nil {
+			w.jiraSummary = li.Title
+			w.parent = li.Parent
+			w.ticketState = linearAbbrev(li.State, li.StateType)
+			w.ticketURL = li.URL
+		}
+	default:
 		parent, kind, summary, desc := jiraLoad(w.ticket)
 		// An epic is a container, not a sibling group: only real parents are shown.
 		if kind != "Epic" {
@@ -272,6 +295,7 @@ func collectWithPRs(list wsList, id string, prs sharedPRs) *workspace {
 		}
 		w.jiraSummary = summary
 		w.jiraDesc = desc
+		w.ticketURL = jiraURL(w.ticket)
 	}
 	return w
 }
@@ -328,6 +352,14 @@ func locate(list wsList, id string) *workspace {
 	return w
 }
 
+// locateWithSession is locate plus the space's Claude session, which the
+// identity holds.
+func locateWithSession(list wsList, id string) *workspace {
+	w := locate(list, id)
+	w.sessionID = sessionFor(id)
+	return w
+}
+
 // commonDir is the physical path of the checkout's common git dir.
 func commonDir(top string) string {
 	d := gitOut(top, "rev-parse", "--git-common-dir")
@@ -346,7 +378,8 @@ func commonDir(top string) string {
 // resolvePR fills w's PR fields from the shared cache: its own branch's PR;
 // else the PR of the deliverable its harness ref names (prfetch.go,
 // deliverablePair), by its branch, else by the URL the task recorded when
-// the cache still holds it; else the PR of another branch that names its
+// the cache still holds it; else the PR Linear links to its ticket, in the
+// space's repo (linearPRURL); else the PR of another branch that names its
 // ticket (ticketpr.go). w needs its harness ref.
 func resolvePR(w *workspace, prs sharedPRs) {
 	if pair, ok := pairOf(w); ok {
@@ -361,7 +394,14 @@ func resolvePR(w *workspace, prs sharedPRs) {
 	if w.prNum == "" && w.harnessRef != "" {
 		if d := deliverableForRef(w.harnessRef); d != nil && d.pr != "" {
 			if pr, ok := prs.pull(d.pr); ok {
-				applyPR(w, pr)
+				applyPR(w, pr, d.pr)
+			}
+		}
+	}
+	if w.prNum == "" {
+		if url := linearPRURL(w, prs); url != "" {
+			if pr, ok := prs.pull(url); ok {
+				applyPR(w, pr, url)
 			}
 		}
 	}
@@ -378,11 +418,16 @@ func readPR(w *workspace, prs sharedPRs, pair prPair) {
 	if pr == nil {
 		return
 	}
-	applyPR(w, *pr)
+	url := ""
+	if b, ok := prs.Branches[strings.ToLower(pair.head)][pair.branch]; ok && b.URL != nil {
+		url = *b.URL
+	}
+	applyPR(w, *pr, url)
 }
 
-// applyPR fills the PR fields of w from one cached PR.
-func applyPR(w *workspace, pr sharedPR) {
+// applyPR fills the PR fields of w from one cached PR, found at url.
+func applyPR(w *workspace, pr sharedPR, url string) {
+	w.prURL = url
 	w.prNum = strconv.Itoa(pr.Number)
 	w.prLabel, w.prState = prDisplay(pr)
 	w.prBase = chomp(pr.Base)
@@ -424,7 +469,7 @@ func describe(s string) string {
 
 // tokenNames is the order tokens are reported in. A token whose value is ""
 // is cleared; title is always set.
-var tokenNames = []string{"title", "desc", "ticket", "parent", "pr", "pr_state", "ref", "harness", "harness_ref", "gone"}
+var tokenNames = []string{"title", "desc", "ticket", "ticket_state", "ticket_url", "parent", "pr", "pr_state", "pr_url", "ref", "harness", "harness_ref", "session", "session_id", "gone"}
 
 // tokensFor is the token set a workspace publishes, with the cached
 // descriptor of p. A missing name reads as "".
@@ -436,12 +481,16 @@ func tokensFor(w *workspace, p aiPlan) map[string]string {
 		// No checkout: a coordinator space (the pane sits in an aswork task
 		// dir) renders the task; anything else keeps its name, plus the
 		// harness IDs when a lineage record points at the cwd.
+		var tokens map[string]string
 		if t := taskInfoFor(w.cwd); t != nil {
-			return taskTokens(w, t)
+			tokens = taskTokens(w, t)
+		} else {
+			tokens = map[string]string{
+				"title": w.label, "harness": w.harness, "harness_ref": w.harnessRef,
+			}
 		}
-		return map[string]string{
-			"title": w.label, "harness": w.harness, "harness_ref": w.harnessRef,
-		}
+		tokens["session"], tokens["session_id"] = shortSession(w.sessionID), w.sessionID
+		return tokens
 	}
 	var title, desc string
 	if w.linked {
@@ -469,19 +518,29 @@ func tokensFor(w *workspace, p aiPlan) map[string]string {
 		// Jira KEY, so inherit the Issue#n its task shows (taskdir.go).
 		ticket = issueTicketForRef(w.harnessRef)
 	}
-	pr, prState := w.prLabel, w.prState
+	if w.ticketState != "" && ticket != "" {
+		// Glued to the key: one separator less in a 44-column row.
+		ticket += " " + w.ticketState
+	}
+	pr, prState, prURL := w.prLabel, w.prState, w.prURL
 	if !w.linked && (prState == "merged" || prState == "closed") {
 		// The main checkout parked on a branch whose PR is already merged or
 		// closed: that PR is history, not what the space is about. The row
 		// reads as herdr renders it on its own (branch, git status). A linked
 		// worktree keeps it: the worktree exists for that PR, and "merged"
 		// marks it ready to clean up.
-		pr, prState = "", ""
+		pr, prState, prURL = "", "", ""
+	}
+	ticketState := ""
+	if ticket != "" {
+		ticketState = w.ticketState
 	}
 	return map[string]string{
-		"title": title, "desc": desc, "ticket": ticket, "parent": parent,
-		"pr": pr, "pr_state": prState,
+		"title": title, "desc": desc, "ticket": ticket, "ticket_state": ticketState,
+		"ticket_url": w.ticketURL, "parent": parent,
+		"pr": pr, "pr_state": prState, "pr_url": prURL,
 		"harness": w.harness, "harness_ref": w.harnessRef,
+		"session": shortSession(w.sessionID), "session_id": w.sessionID,
 	}
 }
 
@@ -511,9 +570,15 @@ func identityFile(id string) string {
 	return filepath.Join(stateDir, "identity", id)
 }
 
-// identityOf is what identityFile records for a workspace.
+// identityOf is what identityFile records for a workspace. The Claude
+// session is part of it, so a /clear (a new session) is shown on the next
+// focus without waiting for the throttle.
 func identityOf(w *workspace) string {
-	return chomp(orDefault(w.path, w.cwd) + "\n" + w.branch)
+	id := orDefault(w.path, w.cwd) + "\n" + w.branch
+	if w.sessionID != "" {
+		id += "\n" + w.sessionID
+	}
+	return chomp(id)
 }
 
 // controlled says whether asmeta owns a space's title, and so its label: a
@@ -704,6 +769,7 @@ func run(argv []string) int {
 	stateDir = stateDirFor("asmeta")
 	focusThrottle = envInt("ASMETA_FOCUS_THROTTLE_SECONDS", 120)
 	jiraTTL = envInt("ASMETA_SUMMARY_TTL_SECONDS", 21600)
+	linearTTL = envInt("ASMETA_LINEAR_TTL_SECONDS", 600)
 	claudeBin = os.Getenv("ASMETA_CLAUDE_BIN")
 	if claudeBin == "" {
 		if p, err := exec.LookPath("claude"); err == nil {
@@ -731,7 +797,7 @@ func run(argv []string) int {
 	// The full pass in this same run then corrects it.
 	if event == "workspace.created" || event == "worktree.opened" {
 		if id := workspaceFromEnv(); id != "" {
-			w := locate(list, id)
+			w := locateWithSession(list, id)
 			w.harness, w.harnessRef = harnessFor(w.id, orDefault(w.path, w.cwd))
 			publish(w, aiPlan{})
 		}
@@ -745,7 +811,10 @@ func run(argv []string) int {
 	case event == "workspace.focused":
 		mode = refreshIfStale
 	}
-	changed := refreshPRs(list, mode)
+	// Linear first: the PRs it links to a ticket join the PR refresh.
+	located := locateAll(list)
+	changed := refreshLinear(located, force)
+	changed = append(changed, refreshPRsFor(located, mode)...)
 
 	switch {
 	case prsOnly:
@@ -766,7 +835,7 @@ func run(argv []string) int {
 				// the pane now sits in another checkout, or the checkout on
 				// another branch, than the published tokens came from,
 				// refresh on this focus anyway.
-				w := locate(list, id)
+				w := locateWithSession(list, id)
 				if identityOf(w) == readText(identityFile(id)) {
 					ids = nil
 				}

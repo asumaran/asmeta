@@ -65,7 +65,8 @@ func ticketNum(t string) int {
 
 func keyOf(w wsEntry) sortKey {
 	parent := strings.TrimPrefix(w.Tokens["parent"], "↳ ")
-	ticket := w.Tokens["ticket"]
+	// $ticket may carry a Linear state after the key ("SYF2-6837 PROG").
+	ticket, _, _ := strings.Cut(w.Tokens["ticket"], " ")
 	group := ticket
 	if parent != "" {
 		group = parent

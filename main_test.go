@@ -174,12 +174,15 @@ func TestTokensForAndReportArgs(t *testing.T) {
 	w := &workspace{id: "w1", label: "eshop-2562", path: "/x", linked: true, branch: "feat/ESHOP-2562",
 		ticket: "ESHOP-2562", parent: "ESHOP-2500", prNum: "12", prLabel: "pr#12 draft", prState: "draft",
 		prTitle: "fix(eshop): ESHOP-2562 quitar euskera", jiraSummary: "Quitar euskera",
-		harness: "es-2562-a", harnessRef: "ESHOP-2562#A"}
+		prURL: "https://github.com/me/a/pull/12", ticketURL: "https://jira.example/browse/ESHOP-2562",
+		harness: "es-2562-a", harnessRef: "ESHOP-2562#A", sessionID: "4f2a9c1e-1111-2222-3333-444455556666"}
 	tokens := tokensFor(w, aiPlan{})
 	want := map[string]string{
 		"title": "quitar euskera", "desc": "quitar euskera", "ticket": "ESHOP-2562",
 		"parent": "↳ ESHOP-2500", "pr": "pr#12 draft", "pr_state": "draft", "ref": "",
-		"harness": "es-2562-a", "harness_ref": "ESHOP-2562#A",
+		"harness": "es-2562-a", "harness_ref": "ESHOP-2562#A", "ticket_state": "",
+		"ticket_url": "https://jira.example/browse/ESHOP-2562", "pr_url": "https://github.com/me/a/pull/12",
+		"session": "4f2a9c1e", "session_id": "4f2a9c1e-1111-2222-3333-444455556666",
 	}
 	for name, v := range want {
 		if tokens[name] != v {
@@ -190,15 +193,27 @@ func TestTokensForAndReportArgs(t *testing.T) {
 	// what publish built before the token set was a value of its own
 	wantArgs := "workspace report-metadata w1 --source asumaran.asmeta" +
 		" --token title=quitar euskera --token desc=quitar euskera --token ticket=ESHOP-2562" +
-		" --token parent=↳ ESHOP-2500 --token pr=pr#12 draft --token pr_state=draft --clear-token ref" +
-		" --token harness=es-2562-a --token harness_ref=ESHOP-2562#A --clear-token gone"
+		" --clear-token ticket_state --token ticket_url=https://jira.example/browse/ESHOP-2562" +
+		" --token parent=↳ ESHOP-2500 --token pr=pr#12 draft --token pr_state=draft" +
+		" --token pr_url=https://github.com/me/a/pull/12 --clear-token ref" +
+		" --token harness=es-2562-a --token harness_ref=ESHOP-2562#A" +
+		" --token session=4f2a9c1e --token session_id=4f2a9c1e-1111-2222-3333-444455556666 --clear-token gone"
 	if args != wantArgs {
 		t.Errorf("args =\n%s\nwant\n%s", args, wantArgs)
 	}
 
+	linear := tokensFor(&workspace{id: "w7", label: "wt", path: "/x", linked: true, branch: "SYF2-6837",
+		ticket: "SYF2-6837", ticketState: "PROG", jiraSummary: "Detect logins from a new country",
+		ticketURL: "https://linear.app/syft/issue/SYF2-6837"}, aiPlan{})
+	if linear["ticket"] != "SYF2-6837 PROG" || linear["ticket_state"] != "PROG" ||
+		linear["ticket_url"] != "https://linear.app/syft/issue/SYF2-6837" || linear["title"] != "Detect logins from a new country" {
+		t.Errorf("a Linear ticket carries its state glued to the key: %v", linear)
+	}
+
 	parked := tokensFor(&workspace{id: "w4", label: "martech-dashboard", path: "/x", linked: false,
-		branch: "claude/devbox-readme", prNum: "6422", prLabel: "pr#6422 merged", prState: "merged"}, aiPlan{})
-	if parked["pr"] != "" || parked["pr_state"] != "" || parked["title"] != "martech-dashboard" {
+		branch: "claude/devbox-readme", prNum: "6422", prLabel: "pr#6422 merged", prState: "merged",
+		prURL: "https://github.com/syftdata/martech-dashboard/pull/6422"}, aiPlan{})
+	if parked["pr"] != "" || parked["pr_state"] != "" || parked["pr_url"] != "" || parked["title"] != "martech-dashboard" {
 		t.Errorf("a main checkout parked on a merged PR's branch shows no PR: %v", parked)
 	}
 	open := tokensFor(&workspace{id: "w5", label: "repo", path: "/x", linked: false,
@@ -214,9 +229,10 @@ func TestTokensForAndReportArgs(t *testing.T) {
 
 	bare := tokensFor(&workspace{id: "w2", label: "scratch"}, aiPlan{})
 	if got := strings.Join(reportArgs("w2", bare), " "); got != "workspace report-metadata w2 --source asumaran.asmeta"+
-		" --token title=scratch --clear-token desc --clear-token ticket --clear-token parent"+
-		" --clear-token pr --clear-token pr_state --clear-token ref"+
-		" --clear-token harness --clear-token harness_ref --clear-token gone" {
+		" --token title=scratch --clear-token desc --clear-token ticket --clear-token ticket_state"+
+		" --clear-token ticket_url --clear-token parent"+
+		" --clear-token pr --clear-token pr_state --clear-token pr_url --clear-token ref"+
+		" --clear-token harness --clear-token harness_ref --clear-token session --clear-token session_id --clear-token gone" {
 		t.Errorf("no checkout: %s", got)
 	}
 
@@ -238,6 +254,8 @@ func TestIdentityOf(t *testing.T) {
 		{&workspace{cwd: "/work/KEY"}, "/work/KEY"},
 		// A branch switch in the same checkout changes the identity.
 		{&workspace{path: "/repo", branch: "main"}, "/repo\nmain"},
+		// A new Claude session (a /clear) changes it too.
+		{&workspace{path: "/repo", branch: "main", sessionID: "s2"}, "/repo\nmain\ns2"},
 	}
 	for _, c := range cases {
 		if got := identityOf(c.w); got != c.want {

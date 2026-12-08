@@ -108,9 +108,13 @@ func (f *goneFix) callLog() string {
 func TestGoneTokensKeepsThePublishedRow(t *testing.T) {
 	f := newGoneFix(t)
 	f.published("w1", map[string]string{"title": "Fly staging", "desc": "Fly staging", "ticket": "ESHOP-1",
+		"ticket_url": "https://jira.example/browse/ESHOP-1", "pr_url": "https://github.com/me/a/pull/9",
+		"session": "4f2a9c1e", "session_id": "4f2a9c1e-0000",
 		"pr": "pr#9 merged", "pr_state": "merged", "harness": "wk_old", "harness_ref": "T#A", "gone": "stale"})
 	got := goneTokens(f.ws("w1"))
 	want := map[string]string{"title": "Fly staging", "desc": "Fly staging", "ticket": "ESHOP-1",
+		"ticket_url": "https://jira.example/browse/ESHOP-1", "pr_url": "https://github.com/me/a/pull/9",
+		"session": "", "session_id": "",
 		"pr": "pr#9 merged", "pr_state": "merged", "harness": "wk_old", "harness_ref": "T#A", "gone": "deleted"}
 	for k, v := range want {
 		if got[k] != v {

@@ -26,6 +26,13 @@ func TestPRQuery(t *testing.T) {
 	if strings.Contains(q, `we"ird`) || !strings.Contains(q, "$b2: String!") || !strings.Contains(q, "r1: repository(owner: $o1, name: $n1)") {
 		t.Errorf("branch names travel as variables, never in the query:\n%s", q)
 	}
+	nq, _, nalias := prQuery([]prPair{
+		{head: "me/a", base: "me/a", branch: "feat/x"},
+		{head: "me/a", base: "me/a", branch: "#7281", number: 7281, url: "https://github.com/me/a/pull/7281"},
+	})
+	if !strings.Contains(nq, "p1: pullRequest(number: 7281) {") || nalias["r0.p1"] != [2]string{"me/a", "#7281"} || strings.Contains(nq, "$b1") {
+		t.Errorf("a pair with a number is a pullRequest alias:\n%s\n%v", nq, nalias)
+	}
 	for _, field := range []string{"reviewDecision", "mergeable", "commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"} {
 		if !strings.Contains(q, field) {
 			t.Errorf("the query must ask for %s:\n%s", field, q)
@@ -99,12 +106,16 @@ type ghStub struct {
 	calls   []ghCall
 	// searches maps a search string to its nodes (a JSON array).
 	searches map[string]string
+	// pulls maps "<base>#<number>" to one PR node (a JSON object); a number
+	// absent answers null.
+	pulls map[string]string
 }
 
 var (
 	stubRepoRe   = regexp.MustCompile(`(r\d+): repository\(owner: \$(o\d+), name: \$(n\d+)\)`)
 	stubBranchRe = regexp.MustCompile(`(b\d+): pullRequests\(headRefName: \$(b\d+),`)
 	stubSearchRe = regexp.MustCompile(`(s\d+): search\(query: \$(q\d+),`)
+	stubPullRe   = regexp.MustCompile(`(p\d+): pullRequest\(number: (\d+)\)`)
 )
 
 // stubGH installs s as ghGraphQL.
@@ -116,10 +127,12 @@ func stubGH(t *testing.T, s *ghStub) {
 		data := map[string]any{}
 		var cur map[string]any
 		var branches map[string]string
+		curBase := ""
 		rateLimited := false
 		for _, line := range strings.Split(query, "\n") {
 			if m := stubRepoRe.FindStringSubmatch(line); m != nil {
 				base := vars[m[2]] + "/" + vars[m[3]]
+				curBase = base
 				call.bases = append(call.bases, base)
 				if s.limited[base] {
 					rateLimited = true
@@ -141,6 +154,14 @@ func stubGH(t *testing.T, s *ghStub) {
 					nodes = "[]"
 				}
 				data[m[1]] = map[string]any{"nodes": json.RawMessage(nodes)}
+				continue
+			}
+			if m := stubPullRe.FindStringSubmatch(line); m != nil && cur != nil {
+				if node, ok := s.pulls[curBase+"#"+m[2]]; ok {
+					cur[m[1]] = json.RawMessage(node)
+				} else {
+					cur[m[1]] = nil
+				}
 				continue
 			}
 			if m := stubBranchRe.FindStringSubmatch(line); m != nil && cur != nil {

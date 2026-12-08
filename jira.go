@@ -40,8 +40,8 @@ func jiraStacks() []stack {
 
 // jiraIssue is the issue JSON (parent, summary, description) from the first
 // stack that has the ticket, the stack whose default project matches tried
-// first; nil when no stack has it.
-func jiraIssue(ticket string) []byte {
+// first, and that stack's base URL; nil when no stack has it.
+func jiraIssue(ticket string) ([]byte, string) {
 	project, _, _ := strings.Cut(ticket, "-")
 	var preferred, rest []stack
 	for _, s := range jiraStacks() {
@@ -79,20 +79,21 @@ func jiraIssue(ticket string) []byte {
 		resp.Body.Close()
 		switch resp.StatusCode {
 		case http.StatusOK:
-			return body
+			return body, s.BaseURL
 		case http.StatusNotFound: // not in this stack, try the next one
 		default:
 			logf("jira %s returned %d for %s", s.Name, resp.StatusCode, ticket)
 		}
 	}
-	return nil
+	return nil, ""
 }
 
 // jiraFetch fetches the ticket and caches its parent, summary and
 // description (the text nodes of the Atlassian Document Format, or the plain
-// string a server returns, cut to 1500 characters).
+// string a server returns, cut to 1500 characters), and the browse URL of the
+// stack that had it (urls/).
 func jiraFetch(ticket string) {
-	data := jiraIssue(ticket)
+	data, base := jiraIssue(ticket)
 	if len(data) == 0 {
 		return
 	}
@@ -114,6 +115,23 @@ func jiraFetch(ticket string) {
 		text = strings.Join(desc.stringsUnder("text"), " ")
 	}
 	writeText(filepath.Join(stateDir, "descriptions", ticket), cutRunes(text, 1500))
+	writeText(filepath.Join(stateDir, "urls", ticket), base+"/browse/"+ticket)
+}
+
+// jiraURL is the browse URL of a Jira ticket: the one recorded when it was
+// fetched (urls/), else the one of the stack whose default project is the
+// ticket's (a cache written before urls/ existed); "" when neither is known.
+func jiraURL(ticket string) string {
+	if u := readText(filepath.Join(stateDir, "urls", ticket)); u != "" {
+		return u
+	}
+	project, _, _ := strings.Cut(ticket, "-")
+	for _, s := range jiraStacks() {
+		if s.DefaultProject == project {
+			return s.BaseURL + "/browse/" + ticket
+		}
+	}
+	return ""
 }
 
 func (n *jnode) scalar() any {

@@ -29,7 +29,8 @@ import (
 const goneLabel = "deleted"
 
 // goneTokens is the token set of a space whose linked checkout is gone (or
-// unreachable, w.keep): the last one published, the fresh harness IDs when
+// unreachable, w.keep): the last one published (ticket, ticket_url, pr and
+// pr_url included; the session cleared), the fresh harness IDs when
 // the lineage still names the space, what can be recovered for the fields
 // still empty, and $gone when the checkout is really absent.
 func goneTokens(w *workspace) map[string]string {
@@ -37,7 +38,8 @@ func goneTokens(w *workspace) map[string]string {
 	readJSONFile(publishedCache(w.id), &last)
 	tokens := map[string]string{}
 	for k, v := range last {
-		if k != "gone" {
+		// The session belonged to an agent of the deleted checkout.
+		if k != "gone" && k != "session" && k != "session_id" {
 			tokens[k] = v
 		}
 	}
@@ -91,6 +93,9 @@ func recoverGone(w *workspace, tokens map[string]string) {
 		tokens["pr_state"] = state
 	}
 	tokens["pr"] = label
+	if b := prs.Branches[slug][branch]; b.URL != nil && tokens["pr_url"] == "" {
+		tokens["pr_url"] = *b.URL
+	}
 }
 
 // worktreeDirFor is the directory name a branch's worktree gets: the
