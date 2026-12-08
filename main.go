@@ -24,6 +24,7 @@
 // own and so never goes stale), and $harness /
 // $harness_ref (the aswork worker name and task ref of the lineage record
 // naming this workspace, empty outside the harness).
+// $sep is a rule ("────") on linked worktrees only, for a closing row.
 //
 // The spaces whose title asmeta owns (a linked worktree, an aswork task
 // space) also get it as their herdr label (workspace rename), so the
@@ -473,7 +474,7 @@ func describe(s string) string {
 
 // tokenNames is the order tokens are reported in. A token whose value is ""
 // is cleared; title is always set.
-var tokenNames = []string{"title", "desc", "ticket", "ticket_state", "ticket_state_name", "ticket_priority", "ticket_url", "parent", "pr", "pr_state", "pr_url", "ref", "harness", "harness_ref", "session", "session_id", "gone"}
+var tokenNames = []string{"title", "desc", "ticket", "ticket_state", "ticket_state_name", "ticket_priority", "ticket_url", "parent", "pr", "pr_state", "pr_url", "ref", "harness", "harness_ref", "session", "session_id", "gone", "sep"}
 
 // tokensFor is the token set a workspace publishes, with the cached
 // descriptor of p. A missing name reads as "".
@@ -535,13 +536,29 @@ func tokensFor(w *workspace, p aiPlan) map[string]string {
 	if ticket != "" {
 		ticketState, ticketStateName, ticketPriority = w.ticketState, w.ticketStateName, w.ticketPriority
 	}
+	sep := ""
+	if w.linked {
+		sep = separator()
+	}
 	return map[string]string{
+		"sep":   sep,
 		"title": title, "desc": desc, "ticket": ticket, "ticket_state": ticketState, "ticket_state_name": ticketStateName, "ticket_priority": ticketPriority,
 		"ticket_url": w.ticketURL, "parent": parent,
 		"pr": pr, "pr_state": prState, "pr_url": prURL,
 		"harness": w.harness, "harness_ref": w.harnessRef,
 		"session": shortSession(w.sessionID), "session_id": w.sessionID,
 	}
+}
+
+// separator is the $sep token of a linked worktree: a rule the sidebar can
+// put as a space's last row, so worktrees read apart from each other.
+// ASMETA_SEPARATOR replaces it (a blank that herdr still renders, say
+// U+2800, gives an empty row; "" turns it off).
+func separator() string {
+	if v, ok := os.LookupEnv("ASMETA_SEPARATOR"); ok {
+		return v
+	}
+	return strings.Repeat("─", 40)
 }
 
 // reportMax is how many tokens herdr takes in one report-metadata call.
