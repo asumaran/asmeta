@@ -193,7 +193,7 @@ func TestTokensForAndReportArgs(t *testing.T) {
 	// what publish built before the token set was a value of its own
 	wantArgs := "workspace report-metadata w1 --source asumaran.asmeta" +
 		" --token title=quitar euskera --token desc=quitar euskera --token ticket=ESHOP-2562" +
-		" --clear-token ticket_state --token ticket_url=https://jira.example/browse/ESHOP-2562" +
+		" --clear-token ticket_state --clear-token ticket_state_name --token ticket_url=https://jira.example/browse/ESHOP-2562" +
 		" --token parent=↳ ESHOP-2500 --token pr=pr#12 draft --token pr_state=draft" +
 		" --token pr_url=https://github.com/me/a/pull/12 --clear-token ref" +
 		" --token harness=es-2562-a --token harness_ref=ESHOP-2562#A" +
@@ -203,9 +203,9 @@ func TestTokensForAndReportArgs(t *testing.T) {
 	}
 
 	linear := tokensFor(&workspace{id: "w7", label: "wt", path: "/x", linked: true, branch: "SYF2-6837",
-		ticket: "SYF2-6837", ticketState: "prog", jiraSummary: "Detect logins from a new country",
+		ticket: "SYF2-6837", ticketState: "prog", ticketStateName: "In Progress", jiraSummary: "Detect logins from a new country",
 		ticketURL: "https://linear.app/syft/issue/SYF2-6837"}, aiPlan{})
-	if linear["ticket"] != "SYF2-6837" || linear["ticket_state"] != "prog" ||
+	if linear["ticket"] != "SYF2-6837" || linear["ticket_state"] != "prog" || linear["ticket_state_name"] != "In Progress" ||
 		linear["ticket_url"] != "https://linear.app/syft/issue/SYF2-6837" || linear["title"] != "Detect logins from a new country" {
 		t.Errorf("a Linear ticket carries its state glued to the key: %v", linear)
 	}
@@ -229,7 +229,7 @@ func TestTokensForAndReportArgs(t *testing.T) {
 
 	bare := tokensFor(&workspace{id: "w2", label: "scratch"}, aiPlan{})
 	if got := strings.Join(reportArgs("w2", bare), " "); got != "workspace report-metadata w2 --source asumaran.asmeta"+
-		" --token title=scratch --clear-token desc --clear-token ticket --clear-token ticket_state"+
+		" --token title=scratch --clear-token desc --clear-token ticket --clear-token ticket_state --clear-token ticket_state_name"+
 		" --clear-token ticket_url --clear-token parent"+
 		" --clear-token pr --clear-token pr_state --clear-token pr_url --clear-token ref"+
 		" --clear-token harness --clear-token harness_ref --clear-token session --clear-token session_id --clear-token gone" {

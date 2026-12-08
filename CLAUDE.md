@@ -7,7 +7,7 @@ Guidance for working in this repository.
 `asmeta` is a herdr plugin with no pane: herdr runs it from hooks (server
 startup, `workspace.created`, `worktree.opened`, `workspace.focused`,
 `workspace.renamed`) and actions, and it reports Space sidebar tokens for each
-workspace (`$title`, `$desc`, `$ticket`, `$ticket_state`, `$ticket_url`,
+workspace (`$title`, `$desc`, `$ticket`, `$ticket_state`, `$ticket_state_name`, `$ticket_url`,
 `$parent`, `$pr`, `$pr_state`, `$pr_url`, `$ref`, `$harness`, `$harness_ref`,
 `$session`, `$session_id`, `$gone`), then sorts each repo's linked worktrees by parent ticket, ticket and
 PR. It is part of the `as` family of herdr plugins (asgoto, asgotopr,
