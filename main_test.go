@@ -198,7 +198,7 @@ func TestTokensForAndReportArgs(t *testing.T) {
 		" --token pr_url=https://github.com/me/a/pull/12 --clear-token ref" +
 		" --token harness=es-2562-a --token harness_ref=ESHOP-2562#A" +
 		" --token session=4f2a9c1e --token session_id=4f2a9c1e-1111-2222-3333-444455556666 --clear-token gone" +
-		" --token sep=" + strings.Repeat("─", 40)
+		" --token sep=" + strings.TrimSpace(strings.Repeat("· ", 20))
 	if args != wantArgs {
 		t.Errorf("args =\n%s\nwant\n%s", args, wantArgs)
 	}

@@ -24,7 +24,7 @@
 // own and so never goes stale), and $harness /
 // $harness_ref (the aswork worker name and task ref of the lineage record
 // naming this workspace, empty outside the harness).
-// $sep is a rule ("────") on linked worktrees only, for a closing row.
+// $sep is a dotted rule ("· · ·") on linked worktrees only, for a closing row.
 //
 // The spaces whose title asmeta owns (a linked worktree, an aswork task
 // space) also get it as their herdr label (workspace rename), so the
@@ -558,7 +558,7 @@ func separator() string {
 	if v, ok := os.LookupEnv("ASMETA_SEPARATOR"); ok {
 		return v
 	}
-	return strings.Repeat("─", 40)
+	return strings.TrimSpace(strings.Repeat("· ", 20))
 }
 
 // reportMax is how many tokens herdr takes in one report-metadata call.
