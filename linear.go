@@ -145,41 +145,41 @@ func linearOf(w *workspace) *linearIssue {
 
 // linearAbbrev is the short code of a Linear state: by its name for the
 // usual ones, else by its type (a started state whose name says review is
-// REV). "" for a type Linear does not document.
+// rev). "" for a type Linear does not document.
 func linearAbbrev(name, typ string) string {
 	n := strings.ToLower(strings.TrimSpace(name))
 	switch n {
 	case "triage":
-		return "TRI"
+		return "tri"
 	case "backlog":
-		return "BLOG"
+		return "blog"
 	case "todo", "to do":
-		return "TODO"
+		return "todo"
 	case "in progress":
-		return "PROG"
+		return "prog"
 	case "in review":
-		return "REV"
+		return "rev"
 	case "done":
-		return "DONE"
+		return "done"
 	case "canceled", "cancelled", "duplicate":
-		return "CANC"
+		return "canc"
 	}
 	switch strings.ToLower(typ) {
 	case "triage":
-		return "TRI"
+		return "tri"
 	case "backlog":
-		return "BLOG"
+		return "blog"
 	case "unstarted":
-		return "TODO"
+		return "todo"
 	case "started":
 		if strings.Contains(n, "review") {
-			return "REV"
+			return "rev"
 		}
-		return "PROG"
+		return "prog"
 	case "completed":
-		return "DONE"
+		return "done"
 	case "canceled":
-		return "CANC"
+		return "canc"
 	}
 	return ""
 }

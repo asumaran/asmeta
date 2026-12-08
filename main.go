@@ -16,7 +16,7 @@
 // sorting; a main checkout only shows it while the PR is open or draft),
 // $pr_state (draft, merged, closed, approved, changes requested or in
 // review), $ticket_state (the short code of a Linear ticket's state, also
-// glued to $ticket: "SYF2-6837 PROG"), $ticket_url (the Linear issue or Jira
+// glued to $ticket: "SYF2-6837 prog"), $ticket_url (the Linear issue or Jira
 // browse URL), $pr_url (the URL of the PR $pr names), $session / $session_id
 // (the first 8 characters and the whole Claude session id of the space's
 // claude agent, harness.go), $ref (a coordinator space's deliverables summary; a git

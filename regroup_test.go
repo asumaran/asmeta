@@ -71,8 +71,8 @@ func TestRegroupSocketCallAndDisable(t *testing.T) {
 }
 
 func TestKeyOfIgnoresTheTicketState(t *testing.T) {
-	a := keyOf(wsEntry{Label: "a", Tokens: map[string]string{"ticket": "SYF2-6837 PROG"}})
-	b := keyOf(wsEntry{Label: "b", Tokens: map[string]string{"ticket": "SYF2-640 DONE"}})
+	a := keyOf(wsEntry{Label: "a", Tokens: map[string]string{"ticket": "SYF2-6837 prog"}})
+	b := keyOf(wsEntry{Label: "b", Tokens: map[string]string{"ticket": "SYF2-640 done"}})
 	if a.ticketNum != 6837 || *a.ticketProj != "SYF2" || a.groupNum != 6837 {
 		t.Errorf("the state code is not part of the key: %+v", a)
 	}

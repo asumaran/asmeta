@@ -14,18 +14,18 @@ import (
 
 func TestLinearAbbrev(t *testing.T) {
 	cases := []struct{ name, typ, want string }{
-		{"Triage", "triage", "TRI"},
-		{"Backlog", "backlog", "BLOG"},
-		{"Todo", "unstarted", "TODO"},
-		{"In Progress", "started", "PROG"},
-		{"In Review", "started", "REV"},
-		{"Code Review", "started", "REV"},
-		{"Done", "completed", "DONE"},
-		{"Canceled", "canceled", "CANC"},
-		{"Duplicate", "canceled", "CANC"},
-		{"Shipped", "completed", "DONE"},
-		{"Ready", "unstarted", "TODO"},
-		{"Doing", "started", "PROG"},
+		{"Triage", "triage", "tri"},
+		{"Backlog", "backlog", "blog"},
+		{"Todo", "unstarted", "todo"},
+		{"In Progress", "started", "prog"},
+		{"In Review", "started", "rev"},
+		{"Code Review", "started", "rev"},
+		{"Done", "completed", "done"},
+		{"Canceled", "canceled", "canc"},
+		{"Duplicate", "canceled", "canc"},
+		{"Shipped", "completed", "done"},
+		{"Ready", "unstarted", "todo"},
+		{"Doing", "started", "prog"},
 		{"Whatever", "", ""},
 	}
 	for _, c := range cases {
@@ -164,12 +164,12 @@ func TestRefreshLinear(t *testing.T) {
 	}
 
 	w := collectWithPRs(list, "w1", emptySharedPRs())
-	if w.jiraSummary != "Detect logins from a new country" || w.ticketState != "PROG" || w.parent != "SYF2-6800" ||
+	if w.jiraSummary != "Detect logins from a new country" || w.ticketState != "prog" || w.parent != "SYF2-6800" ||
 		w.ticketURL != "https://linear.app/acme/issue/SYF2-6837/detect-logins-from-a-new-country" {
 		t.Errorf("collect reads Linear: %+v", w)
 	}
-	if w2 := collectWithPRs(list, "w2", emptySharedPRs()); w2.ticketState != "REV" || w2.parent != "" {
-		t.Errorf("a started state named review is REV: %+v", w2)
+	if w2 := collectWithPRs(list, "w2", emptySharedPRs()); w2.ticketState != "rev" || w2.parent != "" {
+		t.Errorf("a started state named review is rev: %+v", w2)
 	}
 	if w4 := collectWithPRs(list, "w4", emptySharedPRs()); w4.ticketState != "" || w4.jiraSummary != "" {
 		t.Errorf("a repo without a Linear stack is not read from Linear: %+v", w4)

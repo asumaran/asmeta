@@ -2,7 +2,7 @@
 
 A herdr plugin with no pane: it fills the Space sidebar with what each
 workspace is about. Each space gets two rows: the descriptor on top, then
-the ticket (with its state when it is a Linear one: `SYF2-6837 PROG`), the PR
+the ticket (with its state when it is a Linear one: `SYF2-6837 prog`), the PR
 with its state, the Claude session of the space and the parent ticket. The PR
 reads `pr#123`, then its state (`draft`, `merged`, `closed`; for an open PR
 its review: `approved`, `changes requested`, `review`) and what stands in
@@ -63,7 +63,7 @@ longer decides what the sidebar sees. Without the file, everything runs as the
 active account, as before. A rate limit backs off only its own account.
 
 To show the tokens, reference them in the sidebar rows of
-`~/.config/herdr/config.toml`: `$title`, `$desc`, `$ticket` (`SYF2-6837 PROG`
+`~/.config/herdr/config.toml`: `$title`, `$desc`, `$ticket` (`SYF2-6837 prog`
 for a Linear ticket), `$ticket_state` (the state code alone), `$ticket_url`
 (the Linear issue or the Jira browse URL), `$parent`, `$pr` (the whole
 `pr#123 approved, ci failed`), `$pr_state` (the state word alone), `$pr_url`
@@ -97,8 +97,8 @@ query per refresh asks every stale ticket; answers are cached in
 `linear/<KEY>.json`. Without the key Linear is off and those tickets go
 through Jira as before.
 
-State codes: `TRI` (triage), `BLOG` (backlog), `TODO` (unstarted), `PROG`
-(started), `REV` (started, named like a review), `DONE` (completed), `CANC`
+State codes: `tri` (triage), `blog` (backlog), `todo` (unstarted), `prog`
+(started), `rev` (started, named like a review), `done` (completed), `canc`
 (canceled, duplicate).
 
 ## Settings
