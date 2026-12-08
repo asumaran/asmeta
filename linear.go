@@ -50,6 +50,7 @@ type linearIssue struct {
 	URL       string   `json:"url,omitempty"`
 	State     string   `json:"state,omitempty"`
 	StateType string   `json:"state_type,omitempty"`
+	Priority  string   `json:"priority,omitempty"` // Linear's label ("High"); "" for no priority
 	Parent    string   `json:"parent,omitempty"`
 	PRs       []string `json:"prs,omitempty"`
 }
@@ -59,7 +60,7 @@ func (li *linearIssue) facts() string {
 	if li == nil {
 		return ""
 	}
-	return strings.Join(append([]string{li.Title, li.URL, li.State, li.StateType, li.Parent}, li.PRs...), "\x00")
+	return strings.Join(append([]string{li.Title, li.URL, li.State, li.StateType, li.Priority, li.Parent}, li.PRs...), "\x00")
 }
 
 func linearKey() string { return os.Getenv("LINEAR_API_KEY") }
@@ -185,7 +186,7 @@ func linearAbbrev(name, typ string) string {
 }
 
 // linearIssueFields are the fields asked of each issue.
-const linearIssueFields = "identifier title url state { name type } parent { identifier } attachments { nodes { url sourceType } }"
+const linearIssueFields = "identifier title url priority priorityLabel state { name type } parent { identifier } attachments { nodes { url sourceType } }"
 
 // linearQuery builds one query with an alias per key (iN), every key passed
 // as a variable.
@@ -204,7 +205,10 @@ type linearNode struct {
 	Identifier string `json:"identifier"`
 	Title      string `json:"title"`
 	URL        string `json:"url"`
-	State      *struct {
+	// Priority is 0 for none, 1 urgent to 4 low; PriorityLabel its name.
+	Priority      int    `json:"priority"`
+	PriorityLabel string `json:"priorityLabel"`
+	State         *struct {
 		Name string `json:"name"`
 		Type string `json:"type"`
 	} `json:"state"`
@@ -232,6 +236,9 @@ var reGitHubPR = regexp.MustCompile(`^https://github\.com/[^/]+/[^/]+/pull/[0-9]
 // issueOf is the cache entry of one answered issue.
 func issueOf(key string, n *linearNode) *linearIssue {
 	li := &linearIssue{Key: key, Found: true, Title: n.Title, URL: n.URL}
+	if n.Priority > 0 {
+		li.Priority = n.PriorityLabel
+	}
 	if n.State != nil {
 		li.State, li.StateType = n.State.Name, n.State.Type
 	}

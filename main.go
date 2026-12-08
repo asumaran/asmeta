@@ -16,7 +16,7 @@
 // sorting; a main checkout only shows it while the PR is open or draft),
 // $pr_state (draft, merged, closed, approved, changes requested or in
 // review), $ticket_state and $ticket_state_name (the short code and the full
-// name of a Linear ticket's state: "prog", "In Progress"), $ticket_url (the Linear issue or Jira
+// name of a Linear ticket's state: "prog", "In Progress"), $ticket_priority (its Linear priority, "High"; empty for none), $ticket_url (the Linear issue or Jira
 // browse URL), $pr_url (the URL of the PR $pr names), $session / $session_id
 // (the first 8 characters and the whole Claude session id of the space's
 // claude agent, harness.go), $ref (a coordinator space's deliverables summary; a git
@@ -247,6 +247,7 @@ type workspace struct {
 	jiraDesc        string
 	ticketState     string // the short code of a Linear ticket's state (linearAbbrev)
 	ticketStateName string // that state as Linear names it ("In Progress")
+	ticketPriority  string // its priority as Linear labels it ("High"); "" for none
 	ticketURL       string
 	sessionID       string // the Claude session of the space's claude agent
 	linearIssue     *linearIssue
@@ -287,6 +288,7 @@ func collectWithPRs(list wsList, id string, prs sharedPRs) *workspace {
 			w.parent = li.Parent
 			w.ticketState = linearAbbrev(li.State, li.StateType)
 			w.ticketStateName = li.State
+			w.ticketPriority = li.Priority
 			w.ticketURL = li.URL
 		}
 	default:
@@ -471,7 +473,7 @@ func describe(s string) string {
 
 // tokenNames is the order tokens are reported in. A token whose value is ""
 // is cleared; title is always set.
-var tokenNames = []string{"title", "desc", "ticket", "ticket_state", "ticket_state_name", "ticket_url", "parent", "pr", "pr_state", "pr_url", "ref", "harness", "harness_ref", "session", "session_id", "gone"}
+var tokenNames = []string{"title", "desc", "ticket", "ticket_state", "ticket_state_name", "ticket_priority", "ticket_url", "parent", "pr", "pr_state", "pr_url", "ref", "harness", "harness_ref", "session", "session_id", "gone"}
 
 // tokensFor is the token set a workspace publishes, with the cached
 // descriptor of p. A missing name reads as "".
@@ -529,12 +531,12 @@ func tokensFor(w *workspace, p aiPlan) map[string]string {
 		// marks it ready to clean up.
 		pr, prState, prURL = "", "", ""
 	}
-	ticketState, ticketStateName := "", ""
+	ticketState, ticketStateName, ticketPriority := "", "", ""
 	if ticket != "" {
-		ticketState, ticketStateName = w.ticketState, w.ticketStateName
+		ticketState, ticketStateName, ticketPriority = w.ticketState, w.ticketStateName, w.ticketPriority
 	}
 	return map[string]string{
-		"title": title, "desc": desc, "ticket": ticket, "ticket_state": ticketState, "ticket_state_name": ticketStateName,
+		"title": title, "desc": desc, "ticket": ticket, "ticket_state": ticketState, "ticket_state_name": ticketStateName, "ticket_priority": ticketPriority,
 		"ticket_url": w.ticketURL, "parent": parent,
 		"pr": pr, "pr_state": prState, "pr_url": prURL,
 		"harness": w.harness, "harness_ref": w.harnessRef,
