@@ -205,7 +205,7 @@ func TestTokensForAndReportArgs(t *testing.T) {
 	linear := tokensFor(&workspace{id: "w7", label: "wt", path: "/x", linked: true, branch: "SYF2-6837",
 		ticket: "SYF2-6837", ticketState: "prog", jiraSummary: "Detect logins from a new country",
 		ticketURL: "https://linear.app/syft/issue/SYF2-6837"}, aiPlan{})
-	if linear["ticket"] != "SYF2-6837 prog" || linear["ticket_state"] != "prog" ||
+	if linear["ticket"] != "SYF2-6837" || linear["ticket_state"] != "prog" ||
 		linear["ticket_url"] != "https://linear.app/syft/issue/SYF2-6837" || linear["title"] != "Detect logins from a new country" {
 		t.Errorf("a Linear ticket carries its state glued to the key: %v", linear)
 	}

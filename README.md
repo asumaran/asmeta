@@ -2,7 +2,7 @@
 
 A herdr plugin with no pane: it fills the Space sidebar with what each
 workspace is about. Each space gets two rows: the descriptor on top, then
-the ticket (with its state when it is a Linear one: `SYF2-6837 prog`), the PR
+the ticket (and the state code of a Linear one, `prog`), the PR
 with its state, the Claude session of the space and the parent ticket. The PR
 reads `pr#123`, then its state (`draft`, `merged`, `closed`; for an open PR
 its review: `approved`, `changes requested`, `review`) and what stands in
@@ -63,8 +63,7 @@ longer decides what the sidebar sees. Without the file, everything runs as the
 active account, as before. A rate limit backs off only its own account.
 
 To show the tokens, reference them in the sidebar rows of
-`~/.config/herdr/config.toml`: `$title`, `$desc`, `$ticket` (`SYF2-6837 prog`
-for a Linear ticket), `$ticket_state` (the state code alone), `$ticket_url`
+`~/.config/herdr/config.toml`: `$title`, `$desc`, `$ticket`, `$ticket_state` (the state code of a Linear ticket, `prog`), `$ticket_url`
 (the Linear issue or the Jira browse URL), `$parent`, `$pr` (the whole
 `pr#123 approved, ci failed`), `$pr_state` (the state word alone), `$pr_url`
 (the URL of that PR), `$ref`, `$harness`, `$harness_ref`, `$session` (the

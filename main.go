@@ -518,10 +518,6 @@ func tokensFor(w *workspace, p aiPlan) map[string]string {
 		// Jira KEY, so inherit the Issue#n its task shows (taskdir.go).
 		ticket = issueTicketForRef(w.harnessRef)
 	}
-	if w.ticketState != "" && ticket != "" {
-		// Glued to the key: one separator less in a 44-column row.
-		ticket += " " + w.ticketState
-	}
 	pr, prState, prURL := w.prLabel, w.prState, w.prURL
 	if !w.linked && (prState == "merged" || prState == "closed") {
 		// The main checkout parked on a branch whose PR is already merged or

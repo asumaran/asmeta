@@ -151,9 +151,9 @@ without a migration, or every descriptor is generated again.
   the cache does not hold is asked by number (`pullRequest(number:)` alias,
   a pair with `number` and branch `#N`) in the regular query and lands as a
   regular branch; from then on `linearPairs` adds its branch as a pair.
-- `$ticket` carries the Linear state code after the key (`SYF2-6837 prog`);
-  `$ticket_state` has it alone. Anything that reads `$ticket` as a key must
-  cut at the space (regroup does).
+- `$ticket` is the key alone; the Linear state code is its own token,
+  `$ticket_state`, so the sidebar can color it by value. Readers still cut
+  `$ticket` at a space (regroup does): v0.10.0 glued the code to the key.
 - `$pr_url` follows `$pr`: a main checkout with a merged or closed PR clears
   both. A gone space keeps `$ticket_url` and `$pr_url` with the rest, and
   clears `$session`/`$session_id`.
