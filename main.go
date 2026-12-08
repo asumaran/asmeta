@@ -24,6 +24,8 @@
 // own and so never goes stale), and $harness /
 // $harness_ref (the aswork worker name and task ref of the lineage record
 // naming this workspace, empty outside the harness).
+// $pr_num, $pr_status and $pr_checks are $pr in parts ("pr#12", "draft",
+// "conflicts, ci failed"; prlabel.go), so the sidebar can color each.
 // $sep is a dotted rule ("· · ·") on linked worktrees only, for a closing row.
 //
 // The spaces whose title asmeta owns (a linked worktree, an aswork task
@@ -474,11 +476,16 @@ func describe(s string) string {
 
 // tokenNames is the order tokens are reported in. A token whose value is ""
 // is cleared; title is always set.
-var tokenNames = []string{"title", "desc", "ticket", "ticket_state", "ticket_state_name", "ticket_priority", "ticket_url", "parent", "pr", "pr_state", "pr_url", "ref", "harness", "harness_ref", "session", "session_id", "gone", "sep"}
+var tokenNames = []string{"title", "desc", "ticket", "ticket_state", "ticket_state_name", "ticket_priority", "ticket_url", "parent", "pr", "pr_state", "pr_url", "ref", "harness", "harness_ref", "session", "session_id", "gone", "sep", "pr_num", "pr_status", "pr_checks"}
 
 // tokensFor is the token set a workspace publishes, with the cached
 // descriptor of p. A missing name reads as "".
 func tokensFor(w *workspace, p aiPlan) map[string]string {
+	return withPRParts(tokensBase(w, p))
+}
+
+// tokensBase is tokensFor before the $pr label is split into its parts.
+func tokensBase(w *workspace, p aiPlan) map[string]string {
 	if w.gone || w.keep {
 		return goneTokens(w)
 	}

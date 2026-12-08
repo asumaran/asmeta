@@ -53,3 +53,38 @@ func prDisplay(pr sharedPR) (label, state string) {
 	}
 	return label, state
 }
+
+// prStatusWords are the state words prDisplay puts first in a label.
+var prStatusWords = map[string]bool{
+	"draft": true, "merged": true, "closed": true,
+	"approved": true, "changes requested": true, "review": true,
+}
+
+// prParts splits a $pr label into what the sidebar styles apart: the number
+// ("pr#12"), the status (the state word, "open" for an open PR that has
+// none) and what stands in its way ("conflicts, ci failed"). All "" for "".
+func prParts(label string) (num, status, checks string) {
+	if label == "" {
+		return "", "", ""
+	}
+	num, rest, _ := strings.Cut(label, " ")
+	status = "open"
+	var blockers []string
+	for i, part := range strings.Split(rest, ", ") {
+		switch {
+		case part == "":
+		case i == 0 && prStatusWords[part]:
+			status = part
+		default:
+			blockers = append(blockers, part)
+		}
+	}
+	return num, status, strings.Join(blockers, ", ")
+}
+
+// withPRParts adds $pr_num, $pr_status and $pr_checks to a token set, from
+// its $pr label, whatever built it (a live PR, a kept or recovered one).
+func withPRParts(tokens map[string]string) map[string]string {
+	tokens["pr_num"], tokens["pr_status"], tokens["pr_checks"] = prParts(tokens["pr"])
+	return tokens
+}

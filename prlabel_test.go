@@ -25,3 +25,20 @@ func TestPRDisplay(t *testing.T) {
 		}
 	}
 }
+
+func TestPRParts(t *testing.T) {
+	for _, c := range [][4]string{
+		{"", "", "", ""},
+		{"pr#12", "pr#12", "open", ""},
+		{"pr#12 draft", "pr#12", "draft", ""},
+		{"pr#12 draft, conflicts, ci failed", "pr#12", "draft", "conflicts, ci failed"},
+		{"pr#12 changes requested, ci pending", "pr#12", "changes requested", "ci pending"},
+		{"pr#12 ci failed", "pr#12", "open", "ci failed"},
+		{"pr#12 merged", "pr#12", "merged", ""},
+	} {
+		num, status, checks := prParts(c[0])
+		if num != c[1] || status != c[2] || checks != c[3] {
+			t.Errorf("prParts(%q) = %q, %q, %q", c[0], num, status, checks)
+		}
+	}
+}
