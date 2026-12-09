@@ -28,29 +28,6 @@ const (
 	ticketChunk = 20
 )
 
-// ticketBranchMatch says whether branch names ticket: case-insensitive, not
-// glued to a letter or digit before it nor to a digit after it, so SYF2-637
-// never matches syf2-6373.
-func ticketBranchMatch(branch, ticket string) bool {
-	if ticket == "" {
-		return false
-	}
-	b, t := strings.ToLower(branch), strings.ToLower(ticket)
-	for i := 0; i <= len(b)-len(t); {
-		j := strings.Index(b[i:], t)
-		if j < 0 {
-			return false
-		}
-		j += i
-		end := j + len(t)
-		if (j == 0 || !isAlnum(b[j-1])) && (end == len(b) || !isDigit(b[end])) {
-			return true
-		}
-		i = j + 1
-	}
-	return false
-}
-
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 func isAlnum(c byte) bool { return isDigit(c) || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 
@@ -61,37 +38,15 @@ func ticketPair(w *workspace, prs sharedPRs) (prPair, bool) {
 	if w.path == "" || w.ticket == "" {
 		return prPair{}, false
 	}
-	head := strings.ToLower(githubSlug(w.path))
+	head := githubSlug(w.path)
 	if head == "" {
 		return prPair{}, false
 	}
-	type cand struct {
-		branch string
-		pr     sharedPR
-	}
-	var cs []cand
-	for b, e := range prs.Branches[head] {
-		if b == w.branch || e.URL == nil || !ticketBranchMatch(b, w.ticket) {
-			continue
-		}
-		if pr, ok := prs.Pulls[*e.URL]; ok {
-			cs = append(cs, cand{b, pr})
-		}
-	}
-	if len(cs) == 0 {
+	branch, _ := prs.ticketBranch(head, w.branch, w.ticket)
+	if branch == "" {
 		return prPair{}, false
 	}
-	open := func(p sharedPR) bool { return p.State == "open" || p.State == "draft" }
-	sort.Slice(cs, func(i, j int) bool {
-		if open(cs[i].pr) != open(cs[j].pr) {
-			return open(cs[i].pr)
-		}
-		if !cs[i].pr.UpdatedAt.Equal(cs[j].pr.UpdatedAt) {
-			return cs[i].pr.UpdatedAt.After(cs[j].pr.UpdatedAt)
-		}
-		return cs[i].branch < cs[j].branch
-	})
-	return pairIn(w, cs[0].branch)
+	return pairIn(w, branch)
 }
 
 // ticketSearch is one ticket to look for in base, for the spaces in ids.
