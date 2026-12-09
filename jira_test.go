@@ -31,7 +31,7 @@ func TestJiraLoadCloudAndServerAndNoDoubleFetch(t *testing.T) {
 			case "cloud.example":
 				cloudHits.Add(1)
 				if r.URL.Path == "/rest/api/3/issue/ESHOP-10" {
-					return jsonResponse(http.StatusOK, `{"fields":{"summary":"Cloud summary","parent":{"key":"ESHOP-1","fields":{"issuetype":{"name":"Story"}}},"description":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Hello"},{"type":"text","text":"ADF"}]}]}}}`), nil
+					return jsonResponse(http.StatusOK, `{"fields":{"summary":"Cloud summary","parent":{"key":"ESHOP-1","fields":{"issuetype":{"name":"Story"}}},"description":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Hello"},{"type":"text","text":"ADF"}]}]},"status":{"name":"Validating","statusCategory":{"key":"indeterminate"}},"priority":{"name":"High"}}}`), nil
 				}
 				return jsonResponse(http.StatusNotFound, `{}`), nil
 			case "srv.example":
@@ -78,11 +78,23 @@ func TestJiraLoadCloudAndServerAndNoDoubleFetch(t *testing.T) {
 	if got := jiraURL("NOPE-1"); got != "" {
 		t.Errorf("no stack knows it: %q", got)
 	}
+	if code, name, prio := jiraState("ESHOP-10"); code != "prog" || name != "Validating" || prio != "High" {
+		t.Errorf("state = (%q, %q, %q)", code, name, prio)
+	}
 	// Cached call hits neither server.
 	jiraLoad("ESHOP-10")
 	if cloudHits.Load() != 1 {
 		t.Errorf("cached ticket should not re-fetch: cloud=%d", cloudHits.Load())
 	}
+	// A state older than its TTL is asked again, the summary still fresh.
+	oldStateTTL := jiraStateTTL
+	jiraStateTTL = 0
+	jiraLoad("ESHOP-10")
+	jiraStateTTL = oldStateTTL
+	if cloudHits.Load() != 2 {
+		t.Errorf("stale state should re-fetch once: cloud=%d", cloudHits.Load())
+	}
+	cloudHits.Store(1)
 
 	// Server ticket hits API v2 and reads plain-text description.
 	parent, kind, summary, desc = jiraLoad("SRV-20")
@@ -91,6 +103,10 @@ func TestJiraLoadCloudAndServerAndNoDoubleFetch(t *testing.T) {
 	}
 	if serverHits.Load() != 1 {
 		t.Errorf("server hits = %d, want 1", serverHits.Load())
+	}
+	// A ticket whose answer carries no status nor priority has no state.
+	if code, name, prio := jiraState("SRV-20"); code != "" || name != "" || prio != "" {
+		t.Errorf("no state = (%q, %q, %q)", code, name, prio)
 	}
 
 	// Missing ticket (e.g. Linear) must fetch each stack at most once per jiraLoad.
@@ -102,5 +118,25 @@ func TestJiraLoadCloudAndServerAndNoDoubleFetch(t *testing.T) {
 	if cloudHits.Load()-beforeCloud != 1 || serverHits.Load()-beforeServer != 1 {
 		t.Errorf("missing ticket fetched more than once: cloud=%d server=%d",
 			cloudHits.Load()-beforeCloud, serverHits.Load()-beforeServer)
+	}
+}
+
+func TestJiraAbbrev(t *testing.T) {
+	for _, c := range []struct{ name, category, want string }{
+		{"To Do", "new", "todo"},
+		{"Open", "new", "todo"},
+		{"Backlog", "new", "blog"},
+		{"QA OK", "new", "todo"},
+		{"In progress", "indeterminate", "prog"},
+		{"Validating", "indeterminate", "prog"},
+		{"Code Review", "indeterminate", "rev"},
+		{"Closed", "done", "done"},
+		{"Released", "done", "done"},
+		{"Whatever", "", ""},
+		{"", "", ""},
+	} {
+		if got := jiraAbbrev(c.name, c.category); got != c.want {
+			t.Errorf("jiraAbbrev(%q, %q) = %q, want %q", c.name, c.category, got, c.want)
+		}
 	}
 }

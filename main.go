@@ -16,7 +16,7 @@
 // sorting; a main checkout only shows it while the PR is open or draft),
 // $pr_state (draft, merged, closed, approved, changes requested or in
 // review), $ticket_state and $ticket_state_name (the short code and the full
-// name of a Linear ticket's state: "prog", "In Progress"), $ticket_priority (its Linear priority, "High"; empty for none), $ticket_url (the Linear issue or Jira
+// name of the ticket's state in Linear or Jira: "prog", "In Progress"), $ticket_priority (its Linear or Jira priority, "High"; empty for none), $ticket_url (the Linear issue or Jira
 // browse URL), $pr_url (the URL of the PR $pr names), $session / $session_id
 // (the first 8 characters and the whole Claude session id of the space's
 // claude agent, harness.go), $ref (a coordinator space's deliverables summary; a git
@@ -248,9 +248,9 @@ type workspace struct {
 	prURL           string
 	jiraSummary     string // the ticket's title, from Jira or Linear
 	jiraDesc        string
-	ticketState     string // the short code of a Linear ticket's state (linearAbbrev)
-	ticketStateName string // that state as Linear names it ("In Progress")
-	ticketPriority  string // its priority as Linear labels it ("High"); "" for none
+	ticketState     string // the short code of the ticket's state (linearAbbrev, jiraAbbrev)
+	ticketStateName string // that state as Linear or Jira names it ("In Progress")
+	ticketPriority  string // its priority as Linear or Jira labels it ("High"); "" for none
 	ticketURL       string
 	sessionID       string // the Claude session of the space's claude agent
 	linearIssue     *linearIssue
@@ -302,6 +302,7 @@ func collectWithPRs(list wsList, id string, prs sharedPRs) *workspace {
 		}
 		w.jiraSummary = summary
 		w.jiraDesc = desc
+		w.ticketState, w.ticketStateName, w.ticketPriority = jiraState(w.ticket)
 		w.ticketURL = jiraURL(w.ticket)
 	}
 	return w
@@ -819,6 +820,7 @@ func run(argv []string) int {
 	focusThrottle = envInt("ASMETA_FOCUS_THROTTLE_SECONDS", 120)
 	jiraTTL = envInt("ASMETA_SUMMARY_TTL_SECONDS", 21600)
 	linearTTL = envInt("ASMETA_LINEAR_TTL_SECONDS", 600)
+	jiraStateTTL = envInt("ASMETA_JIRA_STATE_TTL_SECONDS", 600)
 	claudeBin = os.Getenv("ASMETA_CLAUDE_BIN")
 	if claudeBin == "" {
 		if p, err := exec.LookPath("claude"); err == nil {

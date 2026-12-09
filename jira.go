@@ -1,10 +1,12 @@
 package main
 
-// Jira: the parent, summary and description of a ticket, from the stacks of
-// the asdev config (asdevconfig.go). The parent is cached forever (a ticket's
-// parent does not change); the summary and the description are refreshed
-// after jiraTTL. One plain-text file per ticket in parents/, summaries/ and
-// descriptions/ of the state dir.
+// Jira: the parent, summary, description, status and priority of a ticket,
+// from the stacks of the asdev config (asdevconfig.go). The parent is cached
+// forever (a ticket's parent does not change); the summary and the
+// description are refreshed after jiraTTL, the status and the priority after
+// jiraStateTTL, which is shorter because a ticket moves during the day. One
+// plain-text file per ticket in parents/, summaries/, descriptions/ and
+// states/ of the state dir.
 
 import (
 	"fmt"
@@ -22,6 +24,9 @@ const jiraTimeout = 8 * time.Second
 // its Transport.
 var jiraClient = &http.Client{Timeout: jiraTimeout}
 
+// jiraStateTTL is how long a cached status and priority are kept.
+var jiraStateTTL int64 = 600
+
 // jiraStacks are the stacks with a Jira site, in config order; none when the
 // config is missing or does not parse.
 func jiraStacks() []stack {
@@ -38,7 +43,8 @@ func jiraStacks() []stack {
 	return out
 }
 
-// jiraIssue is the issue JSON (parent, summary, description) from the first
+// jiraIssue is the issue JSON (parent, summary, description, status,
+// priority) from the first
 // stack that has the ticket, the stack whose default project matches tried
 // first, and that stack's base URL; nil when no stack has it.
 func jiraIssue(ticket string) ([]byte, string) {
@@ -60,7 +66,7 @@ func jiraIssue(ticket string) ([]byte, string) {
 		if s.Type == "server" {
 			api = "2"
 		}
-		req, err := http.NewRequest("GET", s.BaseURL+"/rest/api/"+api+"/issue/"+ticket+"?fields=parent,summary,description", nil)
+		req, err := http.NewRequest("GET", s.BaseURL+"/rest/api/"+api+"/issue/"+ticket+"?fields=parent,summary,description,status,priority", nil)
 		if err != nil {
 			continue
 		}
@@ -90,7 +96,8 @@ func jiraIssue(ticket string) ([]byte, string) {
 
 // jiraFetch fetches the ticket and caches its parent, summary and
 // description (the text nodes of the Atlassian Document Format, or the plain
-// string a server returns, cut to 1500 characters), and the browse URL of the
+// string a server returns, cut to 1500 characters), its status with the
+// status category and its priority (states/), and the browse URL of the
 // stack that had it (urls/).
 func jiraFetch(ticket string) {
 	data, base := jiraIssue(ticket)
@@ -115,7 +122,60 @@ func jiraFetch(ticket string) {
 		text = strings.Join(desc.stringsUnder("text"), " ")
 	}
 	writeText(filepath.Join(stateDir, "descriptions", ticket), cutRunes(text, 1500))
+	status := fields.get("status")
+	writeText(filepath.Join(stateDir, "states", ticket), strings.Join([]string{
+		jiraField(scalarString(status.get("name"))),
+		jiraField(scalarString(status.get("statusCategory").get("key"))),
+		jiraField(scalarString(fields.get("priority").get("name"))),
+	}, "\t"))
 	writeText(filepath.Join(stateDir, "urls", ticket), base+"/browse/"+ticket)
+}
+
+// jiraField is a value fit for one field of a tab-separated cache line.
+func jiraField(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// jiraState is the cached status of a Jira ticket as Jira names it
+// ("In progress"), its short code (jiraAbbrev) and its priority ("High");
+// all "" for a ticket never fetched. jiraLoad keeps the cache fresh.
+func jiraState(ticket string) (code, name, priority string) {
+	parts := strings.Split(readText(filepath.Join(stateDir, "states", ticket)), "\t")
+	for len(parts) < 3 {
+		parts = append(parts, "")
+	}
+	name = strings.TrimSpace(parts[0])
+	return jiraAbbrev(name, strings.TrimSpace(parts[1])), name, strings.TrimSpace(parts[2])
+}
+
+// jiraAbbrev is the short code of a Jira status, the same codes Linear's
+// states get (linearAbbrev). Status names belong to each site's workflow, so
+// only the common ones are read by name; the rest go by the status category,
+// which every status has (new, indeterminate, done).
+func jiraAbbrev(name, category string) string {
+	n := strings.ToLower(strings.TrimSpace(name))
+	switch n {
+	case "backlog":
+		return "blog"
+	case "to do", "todo", "open":
+		return "todo"
+	case "in progress":
+		return "prog"
+	case "done", "closed", "resolved":
+		return "done"
+	}
+	switch strings.ToLower(category) {
+	case "new":
+		return "todo"
+	case "indeterminate":
+		if strings.Contains(n, "review") {
+			return "rev"
+		}
+		return "prog"
+	case "done":
+		return "done"
+	}
+	return ""
 }
 
 // jiraURL is the browse URL of a Jira ticket: the one recorded when it was
@@ -153,8 +213,8 @@ func scalarString(n *jnode) string {
 	}
 }
 
-// jiraLoad ensures the ticket's parent, summary and description are cached
-// and fresh, fetching from Jira at most once per call.
+// jiraLoad ensures the ticket's parent, summary, description and state are
+// cached and fresh, fetching from Jira at most once per call.
 func jiraLoad(ticket string) (parent, kind, summary, desc string) {
 	parentPath := filepath.Join(stateDir, "parents", ticket)
 	summaryPath := filepath.Join(stateDir, "summaries", ticket)
@@ -162,7 +222,8 @@ func jiraLoad(ticket string) (parent, kind, summary, desc string) {
 	_, parentErr := os.Stat(parentPath)
 	age, summaryOK := fileAge(summaryPath)
 	_, descErr := os.Stat(descPath)
-	if parentErr != nil || !summaryOK || age >= jiraTTL || descErr != nil {
+	stateAge, stateOK := fileAge(filepath.Join(stateDir, "states", ticket))
+	if parentErr != nil || !summaryOK || age >= jiraTTL || descErr != nil || !stateOK || stateAge >= jiraStateTTL {
 		jiraFetch(ticket)
 	}
 	parent, kind, _ = strings.Cut(readText(parentPath), "\t")

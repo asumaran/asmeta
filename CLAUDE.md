@@ -45,8 +45,10 @@ from the bash prompt and keys (`promptVersion` 2).
   silent nil map, unreadable = logged once per refresh), `accountFor`, and
   `ghAuthToken` (`gh auth token -u`, 10s timeout, injectable package var).
 - `jira.go`: one ticket's parent, summary and description, cached as plain
-  text in `parents/`, `summaries/`, `descriptions/` of the state dir, and its
-  browse URL (`urls/`, `jiraURL`).
+  text in `parents/`, `summaries/`, `descriptions/` of the state dir, its
+  status, status category and priority (`states/`, tab-separated, refreshed
+  after `ASMETA_JIRA_STATE_TTL_SECONDS`; `jiraState`, `jiraAbbrev` for the
+  code) and its browse URL (`urls/`, `jiraURL`).
 - `linear.go`: Linear tickets (`linearTicket`: `LINEAR_API_KEY` set and the
   origin org in a stack with a `linear:` block, decoded here because this
   copy of `asdevconfig.go` predates `HasLinear`), `refreshLinear` (one
@@ -154,7 +156,7 @@ without a migration, or every descriptor is generated again.
 - herdr takes at most 16 tokens per `report-metadata` call and a call only
   touches the tokens it names: `report` sends the set in chunks
   (`reportCalls`). Adding a token never needs dropping another.
-- `$ticket` is the key alone; the Linear state code is its own token,
+- `$ticket` is the key alone; the state code (Linear or Jira) is its own token,
   `$ticket_state`, so the sidebar can color it by value. Readers still cut
   `$ticket` at a space (regroup does): v0.10.0 glued the code to the key.
 - `$pr_url` follows `$pr`: a main checkout with a merged or closed PR clears
