@@ -1,3 +1,16 @@
+## v0.11.0 (2026-12-09)
+
+* feat: publish the ticket state under a token per tracker (2497cb3)
+* feat(jira): publish the ticket state and priority tokens (4982c2a)
+* feat: publish the PR label in parts for the sidebar to style (32a70f2)
+* style: make the worktree separator a dotted rule (3f0c63f)
+* feat: publish a separator token on linked worktrees (a9b537c)
+* fix: report tokens in calls of at most 16, test the Linear priority query (758a556)
+* feat(linear): publish the ticket priority as a token (e4cbaca)
+* feat(linear): publish the full state name as its own token (649e840)
+* feat(linear): publish the state code only in its own token (2fcbe7f)
+* feat(linear): write the ticket state code in lower case (a0831bd)
+
 ## v0.10.0 (2026-12-08)
 
 * feat(linear): read Linear tickets and publish session and URL tokens (7535554)

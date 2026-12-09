@@ -1,6 +1,6 @@
 id = "asumaran.asmeta"
 name = "asmeta"
-version = "0.10.0"
+version = "0.11.0"
 min_herdr_version = "0.9.0"
 description = "Report what each workspace is about as Space sidebar tokens: $title (an AI descriptor via Claude Haiku, with PR title / Jira or Linear title / task title / label fallbacks), $desc, $ticket, $ticket_state, $ticket_state_name, $ticket_state_linear, $ticket_state_jira, $ticket_priority (Linear or Jira), $sep, $pr_num, $pr_status, $pr_checks, $ticket_url, $parent, $pr, $pr_state, $pr_url, $ref, $harness, $harness_ref, $session, $session_id and $gone (a deleted worktree keeps its row); sort each repo's worktrees by parent, ticket, PR"
 platforms = ["linux", "macos"]
