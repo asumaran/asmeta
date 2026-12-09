@@ -16,7 +16,7 @@
 // sorting; a main checkout only shows it while the PR is open or draft),
 // $pr_state (draft, merged, closed, approved, changes requested or in
 // review), $ticket_state and $ticket_state_name (the short code and the full
-// name of the ticket's state in Linear or Jira: "prog", "In Progress"), $ticket_priority (its Linear or Jira priority, "High"; empty for none), $ticket_url (the Linear issue or Jira
+// name of the ticket's state in Linear or Jira: "prog", "In Progress"), $ticket_state_linear / $ticket_state_jira (that name again, set only for a ticket of that tracker), $ticket_priority (its Linear or Jira priority, "High"; empty for none), $ticket_url (the Linear issue or Jira
 // browse URL), $pr_url (the URL of the PR $pr names), $session / $session_id
 // (the first 8 characters and the whole Claude session id of the space's
 // claude agent, harness.go), $ref (a coordinator space's deliverables summary; a git
@@ -251,6 +251,7 @@ type workspace struct {
 	ticketState     string // the short code of the ticket's state (linearAbbrev, jiraAbbrev)
 	ticketStateName string // that state as Linear or Jira names it ("In Progress")
 	ticketPriority  string // its priority as Linear or Jira labels it ("High"); "" for none
+	ticketTracker   string // where the ticket lives: "linear" or "jira"
 	ticketURL       string
 	sessionID       string // the Claude session of the space's claude agent
 	linearIssue     *linearIssue
@@ -284,6 +285,7 @@ func collectWithPRs(list wsList, id string, prs sharedPRs) *workspace {
 	switch {
 	case w.ticket == "":
 	case linearTicket(w):
+		w.ticketTracker = "linear"
 		// A Linear ticket never goes to Jira; until its first fetch it has
 		// no title, state nor URL.
 		if li := linearOf(w); li != nil {
@@ -295,6 +297,7 @@ func collectWithPRs(list wsList, id string, prs sharedPRs) *workspace {
 			w.ticketURL = li.URL
 		}
 	default:
+		w.ticketTracker = "jira"
 		parent, kind, summary, desc := jiraLoad(w.ticket)
 		// An epic is a container, not a sibling group: only real parents are shown.
 		if kind != "Epic" {
@@ -477,7 +480,7 @@ func describe(s string) string {
 
 // tokenNames is the order tokens are reported in. A token whose value is ""
 // is cleared; title is always set.
-var tokenNames = []string{"title", "desc", "ticket", "ticket_state", "ticket_state_name", "ticket_priority", "ticket_url", "parent", "pr", "pr_state", "pr_url", "ref", "harness", "harness_ref", "session", "session_id", "gone", "sep", "pr_num", "pr_status", "pr_checks"}
+var tokenNames = []string{"title", "desc", "ticket", "ticket_state", "ticket_state_name", "ticket_priority", "ticket_url", "parent", "pr", "pr_state", "pr_url", "ref", "harness", "harness_ref", "session", "session_id", "gone", "sep", "pr_num", "pr_status", "pr_checks", "ticket_state_linear", "ticket_state_jira"}
 
 // tokensFor is the token set a workspace publishes, with the cached
 // descriptor of p. A missing name reads as "".
@@ -544,6 +547,15 @@ func tokensBase(w *workspace, p aiPlan) map[string]string {
 	if ticket != "" {
 		ticketState, ticketStateName, ticketPriority = w.ticketState, w.ticketStateName, w.ticketPriority
 	}
+	// The state name once more under its tracker's own token, so the sidebar
+	// can give each tracker its own color rules (herdr caps them per token).
+	stateLinear, stateJira := "", ""
+	switch w.ticketTracker {
+	case "linear":
+		stateLinear = ticketStateName
+	case "jira":
+		stateJira = ticketStateName
+	}
 	sep := ""
 	if w.linked {
 		sep = separator()
@@ -551,6 +563,7 @@ func tokensBase(w *workspace, p aiPlan) map[string]string {
 	return map[string]string{
 		"sep":   sep,
 		"title": title, "desc": desc, "ticket": ticket, "ticket_state": ticketState, "ticket_state_name": ticketStateName, "ticket_priority": ticketPriority,
+		"ticket_state_linear": stateLinear, "ticket_state_jira": stateJira,
 		"ticket_url": w.ticketURL, "parent": parent,
 		"pr": pr, "pr_state": prState, "pr_url": prURL,
 		"harness": w.harness, "harness_ref": w.harnessRef,

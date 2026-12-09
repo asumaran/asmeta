@@ -7,7 +7,7 @@ Guidance for working in this repository.
 `asmeta` is a herdr plugin with no pane: herdr runs it from hooks (server
 startup, `workspace.created`, `worktree.opened`, `workspace.focused`,
 `workspace.renamed`) and actions, and it reports Space sidebar tokens for each
-workspace (`$title`, `$desc`, `$ticket`, `$ticket_state`, `$ticket_state_name`, `$ticket_priority`, `$ticket_url`, `$sep`, `$pr_num`, `$pr_status`, `$pr_checks`,
+workspace (`$title`, `$desc`, `$ticket`, `$ticket_state`, `$ticket_state_name`, `$ticket_state_linear`, `$ticket_state_jira`, `$ticket_priority`, `$ticket_url`, `$sep`, `$pr_num`, `$pr_status`, `$pr_checks`,
 `$parent`, `$pr`, `$pr_state`, `$pr_url`, `$ref`, `$harness`, `$harness_ref`,
 `$session`, `$session_id`, `$gone`), then sorts each repo's linked worktrees by parent ticket, ticket and
 PR. It is part of the `as` family of herdr plugins (asgoto, asgotopr,
@@ -159,6 +159,10 @@ without a migration, or every descriptor is generated again.
 - `$ticket` is the key alone; the state code (Linear or Jira) is its own token,
   `$ticket_state`, so the sidebar can color it by value. Readers still cut
   `$ticket` at a space (regroup does): v0.10.0 glued the code to the key.
+- `$ticket_state_linear` and `$ticket_state_jira` repeat `$ticket_state_name`
+  for a ticket of that tracker and are empty otherwise: herdr takes at most 16
+  color rules per token, and status names are per tracker (and per Jira
+  site), so the sidebar shows those two, each with its own rules.
 - `$pr_url` follows `$pr`: a main checkout with a merged or closed PR clears
   both. A gone space keeps `$ticket_url` and `$pr_url` with the rest, and
   clears `$session`/`$session_id`.

@@ -199,17 +199,27 @@ func TestTokensForAndReportArgs(t *testing.T) {
 		" --token harness=es-2562-a --token harness_ref=ESHOP-2562#A" +
 		" --token session=4f2a9c1e --token session_id=4f2a9c1e-1111-2222-3333-444455556666 --clear-token gone" +
 		" --token sep=" + strings.TrimSpace(strings.Repeat("· ", 20)) +
-		" --token pr_num=pr#12 --token pr_status=draft --clear-token pr_checks"
+		" --token pr_num=pr#12 --token pr_status=draft --clear-token pr_checks" +
+		" --clear-token ticket_state_linear --clear-token ticket_state_jira"
 	if args != wantArgs {
 		t.Errorf("args =\n%s\nwant\n%s", args, wantArgs)
 	}
 
 	linear := tokensFor(&workspace{id: "w7", label: "wt", path: "/x", linked: true, branch: "SYF2-6837",
-		ticket: "SYF2-6837", ticketState: "prog", ticketStateName: "In Progress", jiraSummary: "Detect logins from a new country",
+		ticket: "SYF2-6837", ticketTracker: "linear", ticketState: "prog", ticketStateName: "In Progress", jiraSummary: "Detect logins from a new country",
 		ticketURL: "https://linear.app/syft/issue/SYF2-6837"}, aiPlan{})
 	if linear["ticket"] != "SYF2-6837" || linear["ticket_state"] != "prog" || linear["ticket_state_name"] != "In Progress" ||
 		linear["ticket_url"] != "https://linear.app/syft/issue/SYF2-6837" || linear["title"] != "Detect logins from a new country" {
 		t.Errorf("a Linear ticket carries its state glued to the key: %v", linear)
+	}
+	if linear["ticket_state_linear"] != "In Progress" || linear["ticket_state_jira"] != "" {
+		t.Errorf("a Linear state goes under the Linear token only: %v", linear)
+	}
+	jira := tokensFor(&workspace{id: "w8", label: "wt", path: "/x", linked: true, branch: "ESHOP-3927",
+		ticket: "ESHOP-3927", ticketTracker: "jira", ticketState: "prog", ticketStateName: "Validating", ticketPriority: "Medium"}, aiPlan{})
+	if jira["ticket_state"] != "prog" || jira["ticket_state_name"] != "Validating" || jira["ticket_priority"] != "Medium" ||
+		jira["ticket_state_jira"] != "Validating" || jira["ticket_state_linear"] != "" {
+		t.Errorf("a Jira state goes under the Jira token only: %v", jira)
 	}
 
 	parked := tokensFor(&workspace{id: "w4", label: "martech-dashboard", path: "/x", linked: false,
@@ -235,7 +245,8 @@ func TestTokensForAndReportArgs(t *testing.T) {
 		" --clear-token ticket_url --clear-token parent"+
 		" --clear-token pr --clear-token pr_state --clear-token pr_url --clear-token ref"+
 		" --clear-token harness --clear-token harness_ref --clear-token session --clear-token session_id --clear-token gone --clear-token sep"+
-		" --clear-token pr_num --clear-token pr_status --clear-token pr_checks" {
+		" --clear-token pr_num --clear-token pr_status --clear-token pr_checks"+
+		" --clear-token ticket_state_linear --clear-token ticket_state_jira" {
 		t.Errorf("no checkout: %s", got)
 	}
 
