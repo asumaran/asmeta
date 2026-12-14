@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTicketBranchMatch(t *testing.T) {
@@ -43,6 +46,7 @@ func TestTicketPRFallback(t *testing.T) {
 	noGHMap(t)
 	stubTokens(t, nil)
 	repo := gitRepo(t, "syftdata/m", "SYF2-6373")
+	startBranch(t, repo, "2026-10-31T10:00:00Z")
 	bare := gitRepo(t, "syftdata/m", "SYF2-6283")
 
 	list := wsList{}
@@ -99,6 +103,115 @@ func TestTicketPRFallback(t *testing.T) {
 	}
 	if _, err := os.Stat(ticketSearchFile("syftdata/m", "SYF2-6283")); err != nil {
 		t.Errorf("an answered search is marked: %v", err)
+	}
+	os.Remove(sharedPRFile())
+}
+
+// startBranch gives dir's branch its first commit at date, which is when
+// its reflog says the branch started (branchSince).
+func startBranch(t *testing.T, dir, date string) {
+	t.Helper()
+	cmd := exec.Command("git", "-C", dir, "commit", "-q", "--allow-empty", "-m", "start")
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
+		"GIT_AUTHOR_DATE="+date, "GIT_COMMITTER_DATE="+date)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v %s", err, out)
+	}
+}
+
+func TestTicketPRPlausible(t *testing.T) {
+	since := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name    string
+		open    bool
+		updated time.Time
+		since   time.Time
+		want    bool
+	}{
+		{"open, older than the branch", true, since.AddDate(0, -11, 0), since, true},
+		{"open, branch start unknown", true, since, time.Time{}, true},
+		{"merged before the branch started", false, since.AddDate(0, -11, 0), since, false},
+		{"merged after the branch started", false, since.Add(time.Hour), since, true},
+		{"merged, branch start unknown", false, since, time.Time{}, false},
+	} {
+		if got := ticketPRPlausible(c.open, c.updated, c.since); got != c.want {
+			t.Errorf("%s: got %v", c.name, got)
+		}
+	}
+}
+
+const prLlamaya = `[
+ {"number":2110,"url":"https://github.com/masmovil/f/pull/2110","state":"MERGED","title":"feat(eshop|llamaya): ESHOP-3986 header and footer","baseRefName":"feat/release-7.7.0","headRefName":"feat/ESHOP-3986-llamaya-legacy-header-and-footer","updatedAt":"2026-01-28T12:55:50Z","headRepository":{"nameWithOwner":"masmovil/f"}}]`
+
+// TestTicketPRUnrelatedKeyReuse: the ticket key was used months earlier for
+// other work, merged long before the space's branch existed. The space does
+// not borrow that PR, from the search or from a cache that already holds it;
+// a PR merged after the branch started is still the ticket's.
+func TestTicketPRUnrelatedKeyReuse(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HERDR_PLUGIN_STATE_DIR", filepath.Join(root, "plugins", "asumaran.asmeta"))
+	stateDir, focusThrottle = stateDirFor("asmeta"), 120
+	noGHMap(t)
+	stubTokens(t, nil)
+	// no asdev config: the ticket is never looked up in Jira
+	t.Setenv("ASDEV_CONFIG", filepath.Join(root, "asdev.local.md"))
+	t.Setenv("ASMETA_TICKET_KEYS", "ESHOP")
+	repo := gitRepo(t, "masmovil/f", "fix/ESHOP-3986-telecable-mejor-tarifa")
+	startBranch(t, repo, "2026-12-14T12:27:18Z")
+
+	list := wsList{}
+	list.Result.Workspaces = []wsEntry{{ID: "w1", Label: "a"}}
+	list.Result.Workspaces[0].Worktree = &wsWorktree{CheckoutPath: repo, IsLinked: true, RepoRoot: repo}
+
+	const old = "feat/ESHOP-3986-llamaya-legacy-header-and-footer"
+	stub := &ghStub{
+		repos:    map[string]map[string]string{"masmovil/f": {}},
+		searches: map[string]string{"repo:masmovil/f is:pr ESHOP-3986": prLlamaya},
+	}
+	stubGH(t, stub)
+	if changed := refreshPRs(list, refreshAlways); len(changed) != 0 {
+		t.Errorf("nothing found, nothing to republish: %v", changed)
+	}
+	if len(stub.calls) != 2 || len(stub.calls[1].searches) != 1 {
+		t.Fatalf("the ticket is searched: %+v", stub.calls)
+	}
+	if w := collect(list, "w1"); w.ticket != "ESHOP-3986" || w.jiraSummary != "" || w.prNum != "" {
+		t.Errorf("a PR merged before the branch existed is not the space's: %+v", w)
+	}
+	if _, checked, _ := loadSharedPRs().branch("masmovil/f", old); checked {
+		t.Errorf("the old PR's branch does not enter the cache")
+	}
+
+	// a cache that adopted it before this rule: not shown, no longer a pair
+	prs := loadSharedPRs()
+	var node []prNode
+	if err := json.Unmarshal([]byte(prLlamaya), &node); err != nil {
+		t.Fatal(err)
+	}
+	prs.merge(map[string]sharedPRCheck{"masmovil/f": {
+		Branches: map[string]string{old: node[0].URL},
+		Pulls:    map[string]sharedPR{node[0].URL: sharedOf("masmovil/f", &node[0])},
+	}}, time.Now())
+	if err := prs.save(); err != nil {
+		t.Fatal(err)
+	}
+	if w := collect(list, "w1"); w.prNum != "" {
+		t.Errorf("the cached old PR is not shown: %+v", w)
+	}
+	for _, p := range collectPairs(list) {
+		if p.branch == old {
+			t.Errorf("the old PR's branch is not kept fresh: %+v", p)
+		}
+	}
+
+	// the same PR, merged after the branch started, is the ticket's
+	stub.searches["repo:masmovil/f is:pr ESHOP-3986"] = strings.Replace(prLlamaya, "2026-01-28T12:55:50Z", "2026-12-15T09:00:00Z", 1)
+	if changed := refreshPRs(list, refreshForced); strings.Join(changed, " ") != "w1" {
+		t.Errorf("found: republished: %v", changed)
+	}
+	if w := collect(list, "w1"); w.prLabel != "pr#2110 merged" {
+		t.Errorf("a PR merged after the branch started is borrowed: %+v", w)
 	}
 	os.Remove(sharedPRFile())
 }

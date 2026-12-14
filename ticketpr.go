@@ -10,6 +10,11 @@ package main
 // from then on that branch is a pair of the space (ticketPair) and the
 // regular query keeps it fresh; the search runs again only while nothing is
 // found, at most once per ticketSearchEvery unless forced.
+//
+// A ticket key alone is weak evidence: keys get reused for unrelated work
+// (ESHOP-3986 named a PR merged eleven months before the space's branch
+// existed). So a space borrows such a PR only while it is open, or when it
+// was last updated after the space's branch started (ticketPRPlausible).
 
 import (
 	"context"
@@ -18,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -31,9 +37,37 @@ const (
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 func isAlnum(c byte) bool { return isDigit(c) || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 
+// branchSince is when w's branch started in its checkout: the oldest entry
+// of the branch's reflog. Zero when unknown (an unborn branch, an expired
+// reflog).
+func branchSince(w *workspace) time.Time {
+	if w.path == "" || w.branch == "" {
+		return time.Time{}
+	}
+	out := gitOut(w.path, "reflog", "show", "--date=unix", "--format=%gd", "refs/heads/"+w.branch)
+	last := out[strings.LastIndexByte(out, '\n')+1:]
+	i, j := strings.LastIndex(last, "@{"), strings.LastIndexByte(last, '}')
+	if i < 0 || j < i {
+		return time.Time{}
+	}
+	sec, err := strconv.ParseInt(last[i+2:j], 10, 64)
+	if err != nil {
+		return time.Time{}
+	}
+	return time.Unix(sec, 0)
+}
+
+// ticketPRPlausible says whether a PR on another branch that names the
+// ticket can be the work of a space whose branch started at since: an open
+// one always, a merged or closed one only when it was updated after that.
+// With since unknown, only an open one.
+func ticketPRPlausible(open bool, updatedAt, since time.Time) bool {
+	return open || !since.IsZero() && !updatedAt.Before(since)
+}
+
 // ticketPair is the pair of the cached branch, other than w's own, that
-// names w's ticket and has a PR: an open one first, else the newest. false
-// when there is none.
+// names w's ticket and has a PR: an open one first, else the newest, when
+// it is plausible for w (ticketPRPlausible). false when there is none.
 func ticketPair(w *workspace, prs sharedPRs) (prPair, bool) {
 	if w.path == "" || w.ticket == "" {
 		return prPair{}, false
@@ -42,17 +76,31 @@ func ticketPair(w *workspace, prs sharedPRs) (prPair, bool) {
 	if head == "" {
 		return prPair{}, false
 	}
-	branch, _ := prs.ticketBranch(head, w.branch, w.ticket)
+	// ticketBranch gives an open PR first, else the newest: when that one is
+	// not plausible, no other is.
+	branch, pr := prs.ticketBranch(head, w.branch, w.ticket)
 	if branch == "" {
+		return prPair{}, false
+	}
+	if open := pr.State == "open" || pr.State == "draft"; !open && !ticketPRPlausible(false, pr.UpdatedAt, branchSince(w)) {
 		return prPair{}, false
 	}
 	return pairIn(w, branch)
 }
 
 // ticketSearch is one ticket to look for in base, for the spaces in ids.
+// since is the earliest known start of their branches (branchSince), zero
+// when none is known: what a merged or closed match is measured against.
 type ticketSearch struct {
 	head, base, ticket string
 	ids                []string
+	since              time.Time
+}
+
+func (s *ticketSearch) addSince(t time.Time) {
+	if !t.IsZero() && (s.since.IsZero() || t.Before(s.since)) {
+		s.since = t
+	}
 }
 
 // ticketSearchFile marks when a ticket was last searched in head.
@@ -82,6 +130,7 @@ func ticketSearches(ws []*workspace, prs sharedPRs, forced bool, now time.Time) 
 		k := p.head + "\x00" + p.base + "\x00" + w.ticket
 		if cur, ok := byKey[k]; ok {
 			cur.ids = append(cur.ids, w.id)
+			cur.addSince(branchSince(&w))
 			continue
 		}
 		if !forced {
@@ -90,6 +139,7 @@ func ticketSearches(ws []*workspace, prs sharedPRs, forced bool, now time.Time) 
 			}
 		}
 		byKey[k] = &ticketSearch{head: p.head, base: p.base, ticket: w.ticket, ids: []string{w.id}}
+		byKey[k].addSince(branchSince(&w))
 		keys = append(keys, k)
 	}
 	out := make([]ticketSearch, 0, len(keys))
@@ -208,7 +258,8 @@ func searchChunk(account, token string, chunk []ticketSearch, ar *prAccountResul
 		writeFileAtomic(ticketSearchFile(s.head, s.ticket), nil)
 		var nodes []prNode
 		for _, n := range conn.Nodes {
-			if n.URL != "" && ticketBranchMatch(n.HeadRefName, s.ticket) {
+			if n.URL != "" && ticketBranchMatch(n.HeadRefName, s.ticket) &&
+				ticketPRPlausible(n.State == "OPEN", n.UpdatedAt, s.since) {
 				nodes = append(nodes, n)
 			}
 		}

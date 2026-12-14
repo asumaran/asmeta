@@ -147,7 +147,13 @@ without a migration, or every descriptor is generated again.
   is the origin), for spaces still without a PR, at most once per ticket per
   15 minutes (`ticketprs/` marks, `--force` ignores them). The match lands in
   `prs.json` as a regular branch; from then on `ticketPair` makes it a pair
-  of the space and the regular query keeps it fresh, with no search.
+  of the space and the regular query keeps it fresh, with no search. A key
+  alone is weak evidence (keys get reused for unrelated work), so the PR is
+  borrowed only while open, or when it was last updated after the space's
+  branch started (`branchSince`, the oldest entry of the branch's reflog;
+  unknown means open only). The rule holds in the search and in
+  `ticketPair`, so a match the cache already holds stops being shown and
+  refreshed.
 - A Linear ticket's PRs (its GitHub attachments, in the space's base repo)
   come after the deliverable and before the ticket search in `resolvePR`. One
   the cache does not hold is asked by number (`pullRequest(number:)` alias,
