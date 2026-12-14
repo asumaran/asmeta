@@ -1,3 +1,8 @@
+## v0.11.1 (2026-12-14)
+
+* fix(prs): borrow a ticket's PR only when it fits the space's branch (b7aaaa1)
+* refactor(prs): move the ticket branch match into the shared PR cache file (f4a4ef6)
+
 ## v0.11.0 (2026-12-09)
 
 * feat: publish the ticket state under a token per tracker (2497cb3)
