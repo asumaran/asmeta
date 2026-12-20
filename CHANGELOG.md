@@ -1,3 +1,8 @@
+## v0.12.0 (2026-12-19)
+
+* feat(ai): pick the descriptor language per repo owner (0b8c56b)
+* feat(ai): write descriptors in english by default (523766c)
+
 ## v0.11.1 (2026-12-14)
 
 * fix(prs): borrow a ticket's PR only when it fits the space's branch (b7aaaa1)
