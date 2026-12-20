@@ -101,7 +101,7 @@ without a migration, or every descriptor is generated again.
 ## Behaviour that is not obvious
 
 - The AI cache key is sha256 of `promptVersion`, the model and the basis.
-  Bump `promptVersion` when the prompt changes. A language other than Spanish
+  Bump `promptVersion` when the prompt changes. A language other than English
   (`ASMETA_LANG`) adds `lang=` to the basis.
 - The descriptor sums up titles, in this order of what exists: the PR title,
   the ticket summary (Jira's, or the Linear title) and the aswork task title

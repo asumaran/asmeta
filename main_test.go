@@ -56,7 +56,7 @@ func TestTaggedDescriptor(t *testing.T) {
 
 func TestGenerateRetries(t *testing.T) {
 	stateDir = t.TempDir()
-	t.Setenv("ASMETA_LANG", "")
+	t.Setenv("ASMETA_LANG", "es")
 	defer func(f func(string) string) { askModel = f }(askModel)
 	w := &workspace{id: "w1", branch: "b"}
 
@@ -87,7 +87,7 @@ func TestGenerateRetries(t *testing.T) {
 }
 
 func TestPlanAIKeyAndPrompt(t *testing.T) {
-	t.Setenv("ASMETA_LANG", "")
+	t.Setenv("ASMETA_LANG", "es")
 	defer func(f func() []string) { claudeHomes = f }(claudeHomes)
 	claudeHomes = func() []string { return nil }
 	w := &workspace{id: "w1", path: "/x", linked: true, branch: "feat/x", prNum: "12",
@@ -113,12 +113,22 @@ func TestPlanAIKeyAndPrompt(t *testing.T) {
 		t.Error("a new PR title must change the key")
 	}
 
-	t.Setenv("ASMETA_LANG", "English")
-	q := planAI(w)
-	if q.key == p.key || !strings.HasPrefix(q.prompt, "Sum up in a very short descriptor, in English,") {
-		t.Errorf("another language must change the key and the prompt: %s %q", q.key, q.prompt)
-	}
+	// Unset is English, and so is naming it.
 	t.Setenv("ASMETA_LANG", "")
+	q := planAI(w)
+	if q.key == p.key || !strings.HasPrefix(q.prompt, "Sum up in a very short descriptor, in English,") ||
+		!strings.HasSuffix(q.prompt, "<data>\nPR title: feat: añadir X\nTicket ESHOP-1: Summary\nBranch: feat/x\n</data>") {
+		t.Errorf("the default is English: %s %q", q.key, q.prompt)
+	}
+	t.Setenv("ASMETA_LANG", "English")
+	if named := planAI(w); named.key != q.key || named.prompt != q.prompt {
+		t.Error("ASMETA_LANG=English is the default")
+	}
+	t.Setenv("ASMETA_LANG", "Português")
+	if pt := planAI(w); pt.key == q.key || pt.key == p.key || !strings.HasPrefix(pt.prompt, "Sum up in a very short descriptor, in Português,") {
+		t.Errorf("another language must change the key and the prompt: %s %q", pt.key, pt.prompt)
+	}
+	t.Setenv("ASMETA_LANG", "es")
 
 	if planAI(&workspace{path: "/x", linked: false, prNum: "1"}).key != "" {
 		t.Error("a main checkout gets no descriptor")
@@ -132,7 +142,7 @@ func TestPlanAIKeyAndPrompt(t *testing.T) {
 }
 
 func TestPlanAIIntent(t *testing.T) {
-	t.Setenv("ASMETA_LANG", "")
+	t.Setenv("ASMETA_LANG", "es")
 	defer func(f func() []string) { claudeHomes = f }(claudeHomes)
 	home, checkout := t.TempDir(), t.TempDir()
 	claudeHomes = func() []string { return []string{home} }

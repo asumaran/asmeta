@@ -112,7 +112,7 @@ Environment variables, all optional:
 | `ASMETA_LINEAR_TTL_SECONDS` | `600` | how long a cached Linear ticket is kept (`--force` ignores it) |
 | `ASMETA_REGROUP` | `1` | `0` leaves the worktree order alone |
 | `ASMETA_CLAUDE_BIN` | `claude` on `PATH` | the CLI used for descriptors |
-| `ASMETA_LANG` | Spanish | the language descriptors are written in (`English`, `Português`...) |
+| `ASMETA_LANG` | English | the language descriptors are written in (`Spanish`, `Português`...) |
 | `ASMETA_TICKET_KEYS` | unset | comma-separated project keys recognized in lower-case branch names |
 
 ## License

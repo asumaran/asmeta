@@ -29,7 +29,7 @@ const (
 	aiFailCooldown = 3600 // seconds
 	// promptVersion: bump when the prompt changes, every cached descriptor
 	// is regenerated.
-	promptVersion = 2
+	promptVersion = 3
 	// titleMax is the room for the descriptor on row 1 (sidebar 44 columns,
 	// minus the state icon).
 	titleMax = 40
@@ -43,12 +43,18 @@ type aiPlan struct {
 	prompt string
 }
 
-// aiLang is the language descriptors are written in: ASMETA_LANG, Spanish
-// when unset.
-func aiLang() (lang string, isDefault bool) {
+// aiEnglishName is the default language of the descriptors.
+const aiEnglishName = "English"
+
+// aiLang is the language descriptors are written in: ASMETA_LANG, English
+// when unset. Spanish has its own prompt wording; any other language is
+// asked for by name in the English prompt.
+func aiLang() (lang string, spanish bool) {
 	lang = strings.TrimSpace(os.Getenv("ASMETA_LANG"))
 	switch strings.ToLower(lang) {
-	case "", "es", "spanish", "español", "espanol":
+	case "", "en", "english", "inglés", "ingles":
+		return aiEnglishName, false
+	case "es", "spanish", "español", "espanol":
 		return "español", true
 	}
 	return lang, false
@@ -94,19 +100,19 @@ func planAI(w *workspace) aiPlan {
 		}
 		basis = "branch\n" + w.branch + "\nhas_commits=1"
 	}
-	lang, isDefault := aiLang()
-	if !isDefault {
+	lang, spanish := aiLang()
+	if lang != aiEnglishName {
 		basis += "\nlang=" + lang
 	}
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%d\n%s\n%s\n", promptVersion, aiModel, basis)))
 	p.key = hex.EncodeToString(sum[:])
-	p.prompt = aiPrompt(w, p.limit, desc, intent, commits, lang, isDefault)
+	p.prompt = aiPrompt(w, p.limit, desc, intent, commits, lang, spanish)
 	return p
 }
 
 // aiText is the prompt's wording in one language.
 type aiText struct {
-	head                                               string // %s language (English only), %d limit
+	head                                               string // %s language (aiEnglish only), %d limit
 	open, close                                        string
 	prTitle, ticket, task, intent, ticketDesc, commits string
 	tooLong                                            string // %q answer, %d its length, %d limit
@@ -135,17 +141,17 @@ var (
 	}
 )
 
-func aiTextFor(isDefault bool) aiText {
-	if isDefault {
+func aiTextFor(spanish bool) aiText {
+	if spanish {
 		return aiSpanish
 	}
 	return aiEnglish
 }
 
-func aiPrompt(w *workspace, limit int, desc, intent, commits, lang string, isDefault bool) string {
-	t := aiTextFor(isDefault)
+func aiPrompt(w *workspace, limit int, desc, intent, commits, lang string, spanish bool) string {
+	t := aiTextFor(spanish)
 	var b strings.Builder
-	if isDefault {
+	if spanish {
 		fmt.Fprintf(&b, t.head, limit)
 	} else {
 		fmt.Fprintf(&b, t.head, lang, limit)
@@ -250,7 +256,7 @@ var askModel = func(prompt string) string {
 // one told how long it was); a second long answer is cut.
 func generate(w *workspace, p aiPlan) bool {
 	cache := aiCache(p.key)
-	_, isDefault := aiLang()
+	_, spanish := aiLang()
 	desc, prompt := "", p.prompt
 	for try := 0; try < 2; try++ {
 		tagged, ok := taggedDescriptor(askModel(prompt))
@@ -266,7 +272,7 @@ func generate(w *workspace, p aiPlan) bool {
 		if n <= p.limit {
 			break
 		}
-		prompt = p.prompt + "\n\n" + fmt.Sprintf(aiTextFor(isDefault).tooLong, whole, n, p.limit)
+		prompt = p.prompt + "\n\n" + fmt.Sprintf(aiTextFor(spanish).tooLong, whole, n, p.limit)
 	}
 	if desc == "" {
 		logf("%s ai descriptor failed for %s", w.id, orDefault(w.branch, "?"))
