@@ -72,7 +72,7 @@ func TestGenerateRetries(t *testing.T) {
 
 	prompts = nil
 	answers = []string{"<descriptor>Solicitudes LinkedIn con respuesta completa</descriptor>", "<descriptor>Respuesta completa en LinkedIn</descriptor>"}
-	if !generate(w, aiPlan{key: "k2", limit: 34, prompt: "P"}) || readText(aiCache("k2")) != "Respuesta completa en LinkedIn" {
+	if !generate(w, aiPlan{key: "k2", limit: 34, prompt: "P", spanish: true}) || readText(aiCache("k2")) != "Respuesta completa en LinkedIn" {
 		t.Errorf("a long answer is asked again: %q", readText(aiCache("k2")))
 	}
 	if len(prompts) != 2 || !strings.Contains(prompts[1], "tiene 43 caracteres y el máximo es 34") {

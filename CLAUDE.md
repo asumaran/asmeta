@@ -61,6 +61,9 @@ from the bash prompt and keys (`promptVersion` 2).
   and `cleanDescriptor` (the answer), `generate` (`claude -p`, Haiku, one
   retry), the queue (`queue/`) and its lock (`ai.flock`, a kernel `flock`,
   released however the process ends).
+- `lang.go`: the descriptor's language (`aiLang`): the language map
+  (`~/.config/asmeta/languages`, override `ASMETA_LANG_MAP`; `loadLangMap`,
+  absent = silent) by the owner of the workspace's repo (`repoOwner`).
 - `session.go`: what a space with no title is about (`workIntent`): the
   heading of the checkout's `HANDOFF.md`, else the first prompt of its
   earliest Claude Code session (`projects/` of every `~/.claude*`).
@@ -102,7 +105,14 @@ without a migration, or every descriptor is generated again.
 
 - The AI cache key is sha256 of `promptVersion`, the model and the basis.
   Bump `promptVersion` when the prompt changes. A language other than English
-  (`ASMETA_LANG`) adds `lang=` to the basis.
+  adds `lang=` to the basis.
+- The language is per workspace: the language map's row for the owner of its
+  repo (the owner its PRs are opened in: the `upstream` of a fork, else the
+  `origin`), else the map's `default` line, else `ASMETA_LANG`, else English.
+  The map is a file because herdr runs the plugin with the server's
+  environment: a variable changes only with a server restart. The plan
+  carries the language (`aiPlan.spanish`) so the retry of a too-long answer
+  speaks it too.
 - The descriptor sums up titles, in this order of what exists: the PR title,
   the ticket summary (Jira's, or the Linear title) and the aswork task title
   (`taskTitleForRef`). Only with none of them: the

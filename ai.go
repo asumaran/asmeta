@@ -41,23 +41,8 @@ type aiPlan struct {
 	key    string
 	limit  int
 	prompt string
-}
-
-// aiEnglishName is the default language of the descriptors.
-const aiEnglishName = "English"
-
-// aiLang is the language descriptors are written in: ASMETA_LANG, English
-// when unset. Spanish has its own prompt wording; any other language is
-// asked for by name in the English prompt.
-func aiLang() (lang string, spanish bool) {
-	lang = strings.TrimSpace(os.Getenv("ASMETA_LANG"))
-	switch strings.ToLower(lang) {
-	case "", "en", "english", "inglés", "ingles":
-		return aiEnglishName, false
-	case "es", "spanish", "español", "espanol":
-		return "español", true
-	}
-	return lang, false
+	// spanish: the prompt is the Spanish one, and so is a retry's wording.
+	spanish bool
 }
 
 func planAI(w *workspace) aiPlan {
@@ -100,7 +85,8 @@ func planAI(w *workspace) aiPlan {
 		}
 		basis = "branch\n" + w.branch + "\nhas_commits=1"
 	}
-	lang, spanish := aiLang()
+	lang, spanish := aiLang(w)
+	p.spanish = spanish
 	if lang != aiEnglishName {
 		basis += "\nlang=" + lang
 	}
@@ -256,7 +242,6 @@ var askModel = func(prompt string) string {
 // one told how long it was); a second long answer is cut.
 func generate(w *workspace, p aiPlan) bool {
 	cache := aiCache(p.key)
-	_, spanish := aiLang()
 	desc, prompt := "", p.prompt
 	for try := 0; try < 2; try++ {
 		tagged, ok := taggedDescriptor(askModel(prompt))
@@ -272,7 +257,7 @@ func generate(w *workspace, p aiPlan) bool {
 		if n <= p.limit {
 			break
 		}
-		prompt = p.prompt + "\n\n" + fmt.Sprintf(aiTextFor(spanish).tooLong, whole, n, p.limit)
+		prompt = p.prompt + "\n\n" + fmt.Sprintf(aiTextFor(p.spanish).tooLong, whole, n, p.limit)
 	}
 	if desc == "" {
 		logf("%s ai descriptor failed for %s", w.id, orDefault(w.branch, "?"))

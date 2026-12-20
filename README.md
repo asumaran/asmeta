@@ -62,6 +62,22 @@ with that account's token (`gh auth token -u`), so the active account no
 longer decides what the sidebar sees. Without the file, everything runs as the
 active account, as before. A rate limit backs off only its own account.
 
+Descriptors are written in English. `~/.config/asmeta/languages`
+(`ASMETA_LANG_MAP` points elsewhere) sets another language per owner of the
+workspace's repo, one `<owner> <language>` line each, with `default` for the
+rest:
+
+```
+# owner  language
+acme     Spanish
+default  English
+```
+
+The owner is the one the repo's PRs are opened in: the `upstream` of a fork,
+else the `origin`. The file is read on every run, so a change needs no server
+restart; the descriptors of the workspaces it affects are written again on
+their next refresh.
+
 To show the tokens, reference them in the sidebar rows of
 `~/.config/herdr/config.toml`: `$title`, `$desc`, `$ticket`, `$ticket_state` and `$ticket_state_name` (the state of the ticket in Linear or Jira: its code, `prog`, and its name, `In Progress`), `$ticket_state_linear` and `$ticket_state_jira` (that name again, set only for a ticket of that tracker: herdr caps the color rules of one token at 16, so each tracker gets its own), `$ticket_priority` (its Linear or Jira priority, `High`; empty for none), `$sep` (a rule on linked worktrees only, for a closing row; `ASMETA_SEPARATOR` replaces or, empty, removes it), `$pr_num`, `$pr_status` and `$pr_checks` (`$pr` in parts: `pr#12`, `draft` or `open`, `conflicts, ci failed`), `$ticket_url`
 (the Linear issue or the Jira browse URL), `$parent`, `$pr` (the whole
@@ -112,7 +128,8 @@ Environment variables, all optional:
 | `ASMETA_LINEAR_TTL_SECONDS` | `600` | how long a cached Linear ticket is kept (`--force` ignores it) |
 | `ASMETA_REGROUP` | `1` | `0` leaves the worktree order alone |
 | `ASMETA_CLAUDE_BIN` | `claude` on `PATH` | the CLI used for descriptors |
-| `ASMETA_LANG` | English | the language descriptors are written in (`Spanish`, `Português`...) |
+| `ASMETA_LANG` | English | the language descriptors are written in (`Spanish`, `Português`...) for owners the language map does not cover |
+| `ASMETA_LANG_MAP` | `~/.config/asmeta/languages` | the language map: a descriptor language per repo owner |
 | `ASMETA_TICKET_KEYS` | unset | comma-separated project keys recognized in lower-case branch names |
 
 ## License
