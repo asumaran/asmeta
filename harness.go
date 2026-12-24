@@ -54,18 +54,20 @@ var lineageRecords []lineageRecord
 // liveAgents is the set of agent names herdr lists, read once per run with
 // the records; nil when herdr could not be read (then no record is dropped).
 // agentSessions is, per workspace, the Claude session id of its most
-// recently active claude agent, from the same `herdr agent list` call.
+// recently active claude agent, and agentPanes the status of every pane herdr
+// sees an agent in, from the same `herdr agent list` call.
 // Tests set them and liveAgentsRead before calling harnessFor or sessionFor.
 var (
 	liveAgents     map[string]bool
 	agentSessions  map[string]string
+	agentPanes     map[string]string
 	liveAgentsRead bool
 )
 
 // ensureAgents reads `herdr agent list` once per run.
 func ensureAgents() {
 	if !liveAgentsRead {
-		liveAgents, agentSessions = loadLiveAgents()
+		liveAgents, agentSessions, agentPanes = loadLiveAgents()
 		liveAgentsRead = true
 	}
 }
@@ -141,12 +143,12 @@ func betterRecord(a, b lineageRecord) bool {
 }
 
 // loadLiveAgents is the set of names of the agents herdr lists right now
-// (unnamed agents add nothing) and the session of each workspace's claude
-// agent (agentSessionsOf); both nil when herdr did not answer.
-func loadLiveAgents() (map[string]bool, map[string]string) {
+// (unnamed agents add nothing), the session of each workspace's claude agent
+// and the status per pane; all nil when herdr did not answer.
+func loadLiveAgents() (map[string]bool, map[string]string, map[string]string) {
 	out, err := herdrRun("agent", "list")
 	if err != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	return parseAgentList(out)
 }
@@ -156,30 +158,36 @@ type herdrAgent struct {
 	Name         string `json:"name"`
 	Agent        string `json:"agent"`
 	WorkspaceID  string `json:"workspace_id"`
+	PaneID       string `json:"pane_id"`
+	Status       string `json:"agent_status"`
 	AgentSession struct {
 		Value string `json:"value"`
 	} `json:"agent_session"`
 	StateChangeSeq int64 `json:"state_change_seq"`
 }
 
-// parseAgentList reads an agent list answer: the live names, and per
-// workspace the session of its claude agent with the highest
-// state_change_seq.
-func parseAgentList(out []byte) (map[string]bool, map[string]string) {
+// parseAgentList reads an agent list answer: the live names, per workspace
+// the session of its claude agent with the highest state_change_seq, and per
+// pane the status of its agent, whatever session herdr knows of it.
+func parseAgentList(out []byte) (names map[string]bool, sessions, panes map[string]string) {
 	var l struct {
 		Result struct {
 			Agents []herdrAgent `json:"agents"`
 		} `json:"result"`
 	}
 	if json.Unmarshal(out, &l) != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
-	names := map[string]bool{}
-	sessions := map[string]string{}
+	names = map[string]bool{}
+	sessions = map[string]string{}
+	panes = map[string]string{}
 	best := map[string]int64{}
 	for _, a := range l.Result.Agents {
 		if a.Name != "" {
 			names[a.Name] = true
+		}
+		if a.PaneID != "" {
+			panes[a.PaneID] = a.Status
 		}
 		if a.Agent != "claude" || a.WorkspaceID == "" || a.AgentSession.Value == "" {
 			continue
@@ -189,7 +197,7 @@ func parseAgentList(out []byte) (map[string]bool, map[string]string) {
 			sessions[a.WorkspaceID] = a.AgentSession.Value
 		}
 	}
-	return names, sessions
+	return names, sessions, panes
 }
 
 // loadLineage reads every top-level lineage record. The glob skips archive/

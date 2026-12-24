@@ -6,10 +6,11 @@ Guidance for working in this repository.
 
 `asmeta` is a herdr plugin with no pane: herdr runs it from hooks (server
 startup, `workspace.created`, `worktree.opened`, `workspace.focused`,
-`workspace.renamed`) and actions, and it reports Space sidebar tokens for each
+`workspace.renamed`, `pane.agent_status_changed`) and actions, Claude Code runs
+it from its own hooks (`asmeta --hook`), and it reports Space sidebar tokens for each
 workspace (`$title`, `$desc`, `$ticket`, `$ticket_state`, `$ticket_state_name`, `$ticket_state_linear`, `$ticket_state_jira`, `$ticket_priority`, `$ticket_url`, `$sep`, `$pr_num`, `$pr_status`, `$pr_checks`,
 `$parent`, `$pr`, `$pr_state`, `$pr_url`, `$ref`, `$harness`, `$harness_ref`,
-`$session`, `$session_id`, `$gone`), then sorts each repo's linked worktrees by parent ticket, ticket and
+`$session`, `$session_id`, `$gone`, `$stop`, `$stop_kind`), then sorts each repo's linked worktrees by parent ticket, ticket and
 PR. It is part of the `as` family of herdr plugins (asgoto, asgotopr,
 asgotoissues...); asgoto searches its `$desc` token.
 
@@ -57,6 +58,11 @@ from the bash prompt and keys (`promptVersion` 2).
 - `harness.go` also reads each workspace's Claude session from the same
   `herdr agent list` call (`sessionFor`: the `claude` agent with the highest
   `state_change_seq`).
+- `turn.go`: why the space's Claude agent stopped (`$stop`, `$stop_kind`):
+  `runHook` (`--hook`, a Claude Code hook's JSON on stdin), `runStatus`
+  (`--status`, herdr's `pane.agent_status_changed`), the mapping
+  (`turnState.next`, `turnState.withStatus`), `refreshStops` (every regular
+  run, before any network work).
 - `ai.go`: the descriptor: `planAI` (cache key and prompt), `taggedDescriptor`
   and `cleanDescriptor` (the answer), `generate` (`claude -p`, Haiku, one
   retry), the queue (`queue/`) and its lock (`ai.flock`, a kernel `flock`,
@@ -95,7 +101,8 @@ out by `statedir.go` when run by hand): `ai/<key>` (descriptor),
 throttle), `published/<workspace id>.json` (last published token set, replayed
 on startup before any network work), `ticketprs/<head>_<KEY>` (last ticket PR search), `renamed/<workspace id>` (the label
 asmeta gave a space it controls, given back when it stops controlling it),
-`ai.flock`, `prs.json` and `prs.lock` (the shared PR cache), `urls/` (Jira
+`turns/<pane id>.json` and `turns/<workspace id>.lock` (the last turn state of
+each pane's agent), `ai.flock`, `prs.json` and `prs.lock` (the shared PR cache), `urls/` (Jira
 browse URL per ticket), `linear/<KEY>.json` (a Linear ticket: title, url,
 state, state type, parent, PR URLs; `found: false` for a key Linear does not
 know). The layout is the bash plugin's; do not rename files
@@ -184,6 +191,23 @@ without a migration, or every descriptor is generated again.
   clears `$session`/`$session_id`.
 - The identity (`identity/<id>`) includes the Claude session id, so a
   `/clear` shows on the next focus despite the throttle.
+- `$stop` has its own source (`asmeta-turn`), is never in `published/` and
+  calls no model: whatever is not certain reads as `paró: sin revisar`. The
+  hooks themselves are installed by the user's dotfiles, async, for Stop,
+  StopFailure, UserPromptSubmit, Notification, PermissionRequest, SessionEnd,
+  PreToolUse, PostToolUse and PostToolUseFailure.
+- `--hook` and `--status` are flags, not subcommands: a binary that predates
+  them exits 2, while a word would be taken as a workspace id and run a full
+  pass. `--hook` always exits 0 and prints nothing on stdout, and ignores
+  subagents (`agent_id`) and headless runs (`CLAUDE_CODE_ENTRYPOINT=sdk-*`),
+  which inherit the pane of the shell they start from.
+- Hook payloads carry no timestamp and async hooks arrive in any order. A
+  `prompt_id` names the turn; within `turnGrace` (2s) a late event of the same
+  or the previous turn does not undo a newer state.
+- Claude Code fires nothing when a permission is approved (until the tool
+  ends) or when the user interrupts a turn (no Stop at all). herdr's status
+  event covers those two and nothing else: it never overrides what a Stop said.
+  A background task that wakes the agent is a plain UserPromptSubmit.
 - Focus events are throttled per workspace (`last/`); focus and rename never
   regroup.
 - A linked worktree whose checkout is gone (`os.IsNotExist` on the stat of

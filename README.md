@@ -78,6 +78,16 @@ else the `origin`. The file is read on every run, so a change needs no server
 restart; the descriptors of the workspaces it affects are written again on
 their next refresh.
 
+`$stop` says why the Claude agent of a space stopped, which herdr's own state
+does not: `trabajando`, `espera: <what>` (a background task or a cron will wake
+it), `te espera: <question>` (a question, a permission or a plan needs you),
+`se cortó` (an API error) or `paró: sin revisar`. `$stop_kind` is the same as a
+word: `working`, `waiting`, `user`, `failed`, `stopped`. With several agents in
+a space the most urgent one shows. It needs `asmeta --hook` as an async command
+hook in Claude Code's `settings.json`, for `UserPromptSubmit`, `PreToolUse`,
+`PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `Notification`, `Stop`,
+`StopFailure` and `SessionEnd`; without the hooks both tokens stay empty.
+
 To show the tokens, reference them in the sidebar rows of
 `~/.config/herdr/config.toml`: `$title`, `$desc`, `$ticket`, `$ticket_state` and `$ticket_state_name` (the state of the ticket in Linear or Jira: its code, `prog`, and its name, `In Progress`), `$ticket_state_linear` and `$ticket_state_jira` (that name again, set only for a ticket of that tracker: herdr caps the color rules of one token at 16, so each tracker gets its own), `$ticket_priority` (its Linear or Jira priority, `High`; empty for none), `$sep` (a rule on linked worktrees only, for a closing row; `ASMETA_SEPARATOR` replaces or, empty, removes it), `$pr_num`, `$pr_status` and `$pr_checks` (`$pr` in parts: `pr#12`, `draft` or `open`, `conflicts, ci failed`), `$ticket_url`
 (the Linear issue or the Jira browse URL), `$parent`, `$pr` (the whole
@@ -85,7 +95,7 @@ To show the tokens, reference them in the sidebar rows of
 (the URL of that PR), `$ref`, `$harness`, `$harness_ref`, `$session` (the
 first 8 characters of the Claude session id of the space's `claude` agent,
 the most recently active one when there are several), `$session_id` (the
-whole id), and `$gone` ("deleted" on a space whose linked worktree was
+whole id), `$stop` and `$stop_kind` (above), and `$gone` ("deleted" on a space whose linked worktree was
 removed; the rest of its row is kept as last published, the session cleared,
 with the ticket and PR recovered from local files when missing). The last
 published set of each space is also in `published/<workspace id>.json` of the

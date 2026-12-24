@@ -125,10 +125,10 @@ func TestParseAgentListSessions(t *testing.T) {
 	out := []byte(`{"result":{"agents":[
  {"name":"wk_a","agent":"claude","workspace_id":"w1","agent_session":{"value":"old-session"},"state_change_seq":10},
  {"agent":"claude","workspace_id":"w1","agent_session":{"value":"4f2a9c1e-aaaa-bbbb"},"state_change_seq":42},
- {"agent":"codex","workspace_id":"w1","agent_session":{"value":"not-claude"},"state_change_seq":99},
+ {"agent":"codex","workspace_id":"w1","pane_id":"w1:p3","agent_status":"idle","agent_session":{"value":"not-claude"},"state_change_seq":99},
  {"agent":"claude","workspace_id":"w2","agent_session":{"value":""},"state_change_seq":5},
  {"agent":"claude","workspace_id":"w3","agent_session":{"value":"s3"},"state_change_seq":1}]}}`)
-	names, sessions := parseAgentList(out)
+	names, sessions, panes := parseAgentList(out)
 	if !names["wk_a"] || len(names) != 1 {
 		t.Errorf("names = %v", names)
 	}
@@ -138,7 +138,10 @@ func TestParseAgentListSessions(t *testing.T) {
 	if _, ok := sessions["w2"]; ok {
 		t.Error("an agent without a session id names none")
 	}
-	if n, s := parseAgentList([]byte("{")); n != nil || s != nil {
+	if len(panes) != 1 || panes["w1:p3"] != "idle" {
+		t.Errorf("a pane counts whatever its agent's session is: %v", panes)
+	}
+	if n, s, p := parseAgentList([]byte("{")); n != nil || s != nil || p != nil {
 		t.Error("an unreadable answer is nil")
 	}
 

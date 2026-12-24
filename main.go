@@ -6,6 +6,8 @@
 //	--force                ignore the focus throttle
 //	--regen                drop the cached AI descriptor and generate it again
 //	--prs                  refresh the shared PR cache now and publish what changed
+//	--hook                 a Claude Code hook: its JSON on stdin (turn.go)
+//	--status               herdr's pane.agent_status_changed event (turn.go)
 //
 // Tokens: $gone ("deleted" on a space whose linked worktree was removed; the
 // rest of its row is kept, gone.go), $title (row 1: the descriptor on a linked worktree, the task
@@ -26,6 +28,8 @@
 // naming this workspace, empty outside the harness).
 // $pr_num, $pr_status and $pr_checks are $pr in parts ("pr#12", "draft",
 // "conflicts, ci failed"; prlabel.go), so the sidebar can color each.
+// $stop and $stop_kind say why the space's Claude agent stopped, or that it is
+// working; they have their own entries, source and state (turn.go).
 // $sep is a dotted rule ("· · ·") on linked worktrees only, for a closing row.
 //
 // The spaces whose title asmeta owns (a linked worktree, an aswork task
@@ -803,6 +807,16 @@ func main() {
 }
 
 func run(argv []string) int {
+	// The turn entries run on every Claude turn: no secrets, no network, none
+	// of the setup below. They are flags so that a binary that predates them
+	// refuses them instead of taking the word as a workspace id.
+	if len(argv) == 1 && (argv[0] == "--hook" || argv[0] == "--status") {
+		stateDir = stateDirFor("asmeta")
+		if argv[0] == "--hook" {
+			return runHook(os.Stdin)
+		}
+		return runStatus()
+	}
 	all, force, regen, prsOnly := false, false, false, false
 	var ids []string
 	for _, arg := range argv {
@@ -855,6 +869,11 @@ func run(argv []string) int {
 	// the refresh below takes seconds: replay the last published set first.
 	if event == "startup" {
 		replayPublished(list)
+	}
+	// $stop next, for the same reason and with no network either; before the
+	// focus throttle, so a killed agent stops showing on the next focus.
+	if !prsOnly {
+		refreshStops(list, stopTargets(list, ids, all), event == "startup")
 	}
 	// A new space renders at once: before the PR/Jira work below, report a
 	// cheap provisional set (the herdr label, the branch, the harness IDs).
@@ -931,6 +950,21 @@ func run(argv []string) int {
 	}
 	drainQueue()
 	return 0
+}
+
+// stopTargets are the workspaces whose $stop this run refreshes.
+func stopTargets(list wsList, ids []string, all bool) []string {
+	if all {
+		var every []string
+		for _, w := range list.Result.Workspaces {
+			every = append(every, w.ID)
+		}
+		return every
+	}
+	if len(ids) == 0 {
+		return []string{workspaceFromEnv()}
+	}
+	return ids
 }
 
 // uniq keeps the first of each id, in order.
