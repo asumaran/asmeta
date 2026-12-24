@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -39,7 +40,8 @@ import (
 // pendingDefault is whether the list is on without an override. The bar is
 // 80% of first-item hits and no false "nothing pending" in --pending-eval. On
 // 2026-12-24 it got 22 of 50 (44%): the model cannot see what changed since the
-// stop or in other sessions, and never answered that nothing was left.
+// stop or in other sessions, and never answered that nothing was left. That run
+// did not read the prompts typed while the agent worked; this version does.
 const pendingDefault = false
 
 const (
@@ -55,6 +57,8 @@ const (
 	// which are skipped, take most of it.
 	pendingTail = 16 << 20
 	pendingKeep = 30 * 24 * time.Hour
+	// pendingFresh is how old the cache's word on another PR may be.
+	pendingFresh = time.Hour
 )
 
 // pendingOn says whether the list is on.
@@ -110,28 +114,30 @@ func pendingFactsFile(ws string) string { return filepath.Join(stateDir, "pendin
 
 // ---- the hook's side ----
 
-// queuePending queues the stop a hook left a pane in and starts the drain.
-func queuePending(pane string, p hookPayload) {
-	t := readTurn(pane)
-	if t.Kind != turnStopped || t.Inferred || t.Session != p.SessionID || !reSession.MatchString(t.Session) ||
-		t.Transcript == "" || !pendingOn() {
-		return
+// queuePending queues the stop a hook just left a pane in and says whether it
+// did. It runs under the pane's lock, so an older hook never replaces the entry
+// of a newer one.
+func queuePending(pane string, t turnState, last string) bool {
+	if t.Kind != turnStopped || t.Inferred || !reSession.MatchString(t.Session) || t.Transcript == "" || !pendingOn() {
+		return false
 	}
 	writeJSONFile(filepath.Join(pendingQueueDir(), pane+".json"), pendingEntry{Session: t.Session, Transcript: t.Transcript,
-		At: t.At, ConfigDir: os.Getenv("CLAUDE_CONFIG_DIR"), Last: p.LastMessage})
-	if err := startPendingDrain(); err != nil {
-		logf("pending drain: %v", err)
-	}
+		At: t.At, ConfigDir: os.Getenv("CLAUDE_CONFIG_DIR"), Last: last})
+	return true
 }
 
-// startPendingDrain starts the drain in a session of its own, so it outlives
-// the hook, and does not wait for it. Tests replace it.
-var startPendingDrain = func() error {
+// startPendingDrain starts the drain and does not wait for it. Tests replace it.
+var startPendingDrain = func() error { return startDetached(os.Environ(), "--pending-drain") }
+
+// startDetached runs this binary in a session of its own, so it outlives the
+// process that starts it.
+func startDetached(env []string, args ...string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(exe, "--pending-drain")
+	cmd := exec.Command(exe, args...)
+	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return err
@@ -147,7 +153,7 @@ func runPendingDrain() int {
 	if !pendingOn() {
 		return 0
 	}
-	loadSecrets() // a PR that changed is published with its whole token set
+	loadSecrets() // whose ticket it is depends on them (linearTicket)
 	for {
 		if len(pendingQueued()) == 0 {
 			return 0
@@ -161,11 +167,15 @@ func runPendingDrain() int {
 			f.Close()
 			return 0 // the live drain checks the queue again before it ends
 		}
+		stuck := false
 		for _, pane := range pendingQueued() {
-			drainPending(pane)
+			stuck = !drainPending(pane) || stuck
 		}
 		sweepPending()
 		f.Close()
+		if stuck {
+			return 0 // an entry that cannot be taken would be tried forever
+		}
 	}
 }
 
@@ -181,11 +191,12 @@ func pendingQueued() []string {
 }
 
 // drainPending answers one queued stop, unless the agent is already past it.
-func drainPending(pane string) {
+// false: the entry could not be taken from the queue.
+func drainPending(pane string) bool {
 	queued := filepath.Join(pendingQueueDir(), pane+".json")
 	taken := queued + ".taken" // a stop queued from here on is another entry
 	if err := os.Rename(queued, taken); err != nil {
-		return
+		return os.IsNotExist(err)
 	}
 	defer os.Remove(taken)
 	var e pendingEntry
@@ -194,13 +205,15 @@ func drainPending(pane string) {
 		t := readTurn(pane)
 		return t.Kind == turnStopped && t.Session == e.Session && t.At == e.At
 	}
-	if e.At == 0 || !reSession.MatchString(e.Session) || !current() {
-		return
+	if e.At == 0 || !reSession.MatchString(e.Session) || !current() || !pendingOn() {
+		return true
 	}
 	ws := paneWorkspace(pane)
-	w := refreshForPending(ws)
+	w, known := refreshForPending(ws)
 	list := pendingList{At: e.At, Failed: true}
-	if !ownTranscript(e.Transcript, e.ConfigDir) {
+	if !known {
+		logf("pending: nothing known of %s", ws)
+	} else if !ownTranscript(e.Transcript, e.ConfigDir) {
 		logf("pending: %s is not a transcript of its session's account", e.Transcript)
 	} else if msgs := withLast(readConversation(e.Transcript), e.Last); len(msgs) > 0 {
 		answer := askModelAs(e.ConfigDir, pendingPrompt(msgs, w.ticket, w.jiraSummary, w.prNum, w.prTitle))
@@ -211,36 +224,41 @@ func drainPending(pane string) {
 		}
 	}
 	if !current() {
-		return
+		return true
 	}
 	writeJSONFile(pendingFile(e.Session), list)
 	publishStop(ws, "")
+	return true
 }
 
-// refreshForPending brings the PRs up to date, publishes the workspaces whose
-// PR changed and returns ws as it is now. Every workspace is asked about, as in
-// any other refresh: a query for one would pass for a refresh of all
-// (LastQueryStartedAt).
-func refreshForPending(ws string) *workspace {
+// refreshForPending brings the PRs up to date and returns ws as it is now, with
+// its facts written; false when they are not known, and then no list can be
+// trusted. Every workspace is asked about, as in any other refresh: a query for
+// one would pass for a refresh of all (LastQueryStartedAt). For the same
+// reason the ones that changed are this run's to publish.
+func refreshForPending(ws string) (*workspace, bool) {
 	list, err := workspaceList()
 	if err != nil {
-		logf("herdr workspace list failed")
-		return &workspace{id: ws}
+		return &workspace{id: ws}, false
 	}
-	changed := refreshPRsFor(locateAll(list), refreshAlways)
+	if changed := uniq(refreshPRsFor(locateAll(list), refreshAlways)); len(changed) > 0 {
+		if err := startPass(changed); err != nil {
+			logf("pass over %v: %v", changed, err)
+		}
+	}
 	prs := loadSharedPRs()
-	for _, id := range uniq(changed) {
-		w := collectWithPRs(list, id, prs)
-		publish(w, planAI(w))
-		updatePendingFacts(w, prs)
-	}
 	w := collectWithPRs(list, ws, prs)
 	updatePendingFacts(w, prs)
-	return w
+	return w, readPendingFacts(ws).Known
 }
 
+// startPass starts a regular run over some workspaces: their tokens, their
+// descriptor, their $stop and the order of the sidebar. It is the server's
+// kind of run, so it gets the default account. Tests replace it.
+var startPass = func(ids []string) error { return startDetached(accountEnv(os.Environ(), ""), ids...) }
+
 // ownTranscript says whether a transcript is under the config directory its
-// session ran with: it must never be read by another account.
+// session ran with, links resolved: it must never be read by another account.
 func ownTranscript(transcript, configDir string) bool {
 	if configDir == "" {
 		home, err := os.UserHomeDir()
@@ -249,8 +267,12 @@ func ownTranscript(transcript, configDir string) bool {
 		}
 		configDir = filepath.Join(home, ".claude")
 	}
-	return strings.HasPrefix(filepath.Clean(transcript), filepath.Join(configDir, "projects")+string(filepath.Separator)) ||
-		strings.HasPrefix(realPath(transcript), realPath(filepath.Join(configDir, "projects"))+string(filepath.Separator))
+	file, err := filepath.EvalSymlinks(transcript)
+	if err != nil {
+		return false
+	}
+	projects, err := filepath.EvalSymlinks(filepath.Join(configDir, "projects"))
+	return err == nil && strings.HasPrefix(file, projects+string(filepath.Separator))
 }
 
 // askModelAs is askModel with the account of a config directory ("" is the
@@ -259,7 +281,12 @@ func ownTranscript(transcript, configDir string) bool {
 var askModelAs = func(configDir, prompt string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), aiTimeout)
 	defer cancel()
-	return runModel(ctx, accountEnv(os.Environ(), configDir), prompt)
+	answer, err := runModel(ctx, accountEnv(os.Environ(), configDir), prompt)
+	if err != nil {
+		logf("pending: model: %v", err)
+		return "" // half an answer could read as "nothing pending"
+	}
+	return answer
 }
 
 func accountEnv(environ []string, configDir string) []string {
@@ -325,7 +352,7 @@ func readConversation(path string) []chatMsg {
 func parseConversation(data []byte) []chatMsg {
 	var out []chatMsg
 	for _, line := range bytes.Split(data, []byte("\n")) {
-		if !bytes.Contains(line, []byte(`"message"`)) {
+		if !bytes.Contains(line, []byte(`"message"`)) && !bytes.Contains(line, []byte(`"queued_command"`)) {
 			continue
 		}
 		var e struct {
@@ -338,11 +365,24 @@ func parseConversation(data []byte) []chatMsg {
 			Message      struct {
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
+			// What the user typed while the agent worked.
+			Attachment struct {
+				Type        string          `json:"type"`
+				CommandMode string          `json:"commandMode"`
+				Prompt      json.RawMessage `json:"prompt"`
+			} `json:"attachment"`
 		}
-		if json.Unmarshal(line, &e) != nil || e.IsMeta || e.IsSidechain || e.IsAPIError || (e.Type != "user" && e.Type != "assistant") {
+		if json.Unmarshal(line, &e) != nil || e.IsMeta || e.IsSidechain || e.IsAPIError {
 			continue
 		}
-		text := messageText(e.Message.Content)
+		content := e.Message.Content
+		switch {
+		case e.Type == "attachment" && e.Attachment.Type == "queued_command" && e.Attachment.CommandMode == "prompt":
+			e.Type, content = "user", e.Attachment.Prompt
+		case e.Type != "user" && e.Type != "assistant":
+			continue
+		}
+		text := messageText(content)
 		if strings.HasPrefix(text, "<command-") { // a slash command is a turn like any other
 			name, args := reCommandName.FindStringSubmatch(text), reCommandArgs.FindStringSubmatch(text)
 			if text = ""; name != nil {
@@ -479,17 +519,17 @@ var (
 // item that says there is none, nobody knows what is pending.
 func parsePending(answer string) ([]pendingItem, bool) {
 	all := rePendingTag.FindAllStringSubmatch(answer, -1)
-	if len(all) == 0 {
-		return nil, false
+	if len(all) == 0 || strings.LastIndex(answer, "<pending") > strings.LastIndex(answer, all[len(all)-1][0]) {
+		return nil, false // no tag, or a later one cut short
 	}
 	var items []pendingItem
 	for _, line := range strings.Split(all[len(all)-1][1], "\n") {
-		m := rePendingRow.FindStringSubmatch(oneLine(line))
-		label, text := strings.ToLower(m[1]), strings.TrimRight(oneLine(m[2]), ".")
-		if text == "" {
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		if reNothing.MatchString(text) {
+		m := rePendingRow.FindStringSubmatch(oneLine(line))
+		label, text := strings.ToLower(m[1]), strings.TrimRight(oneLine(m[2]), ".")
+		if text == "" || reNothing.MatchString(text) {
 			return nil, false
 		}
 		if label != "pr" && label != "ci" && label != "ticket" {
@@ -516,6 +556,11 @@ func (p pendingPR) open() bool { return p.State == "open" || p.State == "draft" 
 
 // pendingFacts is what asmeta knows of a workspace's work on its own.
 type pendingFacts struct {
+	Known bool `json:"known"` // false: nobody collected them
+	// AsOf is the last PR refresh they come from: a pass that loaded the cache
+	// earlier does not overwrite them.
+	AsOf       int64       `json:"as_of"`
+	Ticket     string      `json:"ticket,omitempty"`
 	PR         pendingPR   `json:"pr"`
 	Others     []pendingPR `json:"others,omitempty"` // more open PRs of the ticket
 	TicketDone bool        `json:"ticket_done,omitempty"`
@@ -527,7 +572,7 @@ func pendingPROf(p sharedPR) pendingPR {
 
 // factsOf collects the facts of a collected workspace from the caches.
 func factsOf(w *workspace, prs sharedPRs) pendingFacts {
-	var f pendingFacts
+	f := pendingFacts{Known: true, AsOf: max(0, prs.LastQueryStartedAt.UnixNano()), Ticket: w.ticket}
 	if p, ok := prs.pull(w.prURL); ok {
 		f.PR = pendingPROf(p)
 	}
@@ -537,7 +582,9 @@ func factsOf(w *workspace, prs sharedPRs) pendingFacts {
 	}
 	urls, _, _ := linearRepoPRs(w)
 	for branch, b := range prs.Branches[strings.ToLower(githubSlug(w.path))] {
-		if b.URL != nil && ticketBranchMatch(branch, w.ticket) {
+		// A branch no space is on any more is not refreshed: what the cache says
+		// of its PR may be old.
+		if b.URL != nil && ticketBranchMatch(branch, w.ticket) && time.Since(b.CheckedAt) < pendingFresh {
 			urls = append(urls, *b.URL)
 		}
 	}
@@ -550,22 +597,30 @@ func factsOf(w *workspace, prs sharedPRs) pendingFacts {
 	return f
 }
 
+func readPendingFacts(ws string) pendingFacts {
+	var f pendingFacts
+	readJSONFile(pendingFactsFile(ws), &f)
+	return f
+}
+
 // updatePendingFacts keeps a workspace's facts and says whether they changed.
 // A workspace whose checkout cannot be read keeps the ones it had.
 func updatePendingFacts(w *workspace, prs sharedPRs) bool {
 	if w.gone || w.keep {
 		return false
 	}
-	data, err := json.Marshal(factsOf(w, prs))
-	if err != nil {
+	unlock, ok := lockTurns(w.id)
+	if !ok {
 		return false
 	}
-	path := pendingFactsFile(w.id)
-	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
+	defer unlock()
+	f, old := factsOf(w, prs), readPendingFacts(w.id)
+	if old.AsOf > f.AsOf || reflect.DeepEqual(old, f) {
 		return false
 	}
-	writeFileAtomic(path, data)
-	return true
+	writeJSONFile(pendingFactsFile(w.id), f)
+	old.AsOf = f.AsOf
+	return !reflect.DeepEqual(old, f)
 }
 
 // republishPending rewords $stop after a regular publish found another PR or
@@ -582,13 +637,44 @@ func republishPending(w *workspace, prs sharedPRs) {
 	}
 }
 
-var rePRNumber = regexp.MustCompile(`(?i)(?:#|\bpr\s+#?)(\d+)`)
+var (
+	rePRNumber  = regexp.MustCompile(`(?i)(?:\bprs?\b[\s#-]*|\bpr|/pull/)(\d+)`)
+	reAnyNumber = regexp.MustCompile(`#(\d+)`)
+)
 
-// about says whether an item can be about PR number n: it names it, or none.
-func (i pendingItem) about(n int) bool {
-	named := rePRNumber.FindAllStringSubmatch(i.Text, -1)
+func (i pendingItem) names(re *regexp.Regexp, n int) (some, all bool) {
+	named := re.FindAllStringSubmatch(i.Text, -1)
+	all = len(named) > 0
 	for _, m := range named {
-		if m[1] != strconv.Itoa(n) {
+		same := m[1] == strconv.Itoa(n)
+		some, all = some || same, all && same
+	}
+	return some, all
+}
+
+// about says whether an item is about PR n. The PRs it calls so decide, then
+// any "#N", which may be an issue; one that names nothing is about the space's
+// own PR.
+func (i pendingItem) about(n int) bool {
+	if rePRNumber.MatchString(i.Text) {
+		_, all := i.names(rePRNumber, n)
+		return all
+	}
+	some, _ := i.names(reAnyNumber, n)
+	return some || !reAnyNumber.MatchString(i.Text)
+}
+
+// mentions says whether an item names PR n in any way.
+func (i pendingItem) mentions(n int) bool {
+	pr, _ := i.names(rePRNumber, n)
+	any, _ := i.names(reAnyNumber, n)
+	return pr || any
+}
+
+// aboutTicket says whether an item is about the ticket: it names it, or none.
+func (i pendingItem) aboutTicket(key string) bool {
+	for _, k := range ticketRe.FindAllString(i.Text, -1) {
+		if k != key {
 			return false
 		}
 	}
@@ -615,20 +701,17 @@ func (f pendingFacts) apply(items []pendingItem) []pendingItem {
 			continue
 		case red && i.Label == "ci" && i.about(f.PR.Number):
 			continue // said above
-		case f.TicketDone && i.Label == "ticket":
+		case f.TicketDone && i.Label == "ticket" && i.aboutTicket(f.Ticket):
 			continue
 		}
-		listed = listed || i.Label == "pr"
+		listed = listed || (i.Label == "pr" && i.about(f.PR.Number)) || i.mentions(f.PR.Number)
 		rest = append(rest, i)
 	}
 	if f.PR.open() && !listed && len(first) == 0 {
 		rest = append(rest, pendingItem{"pr", name + " sigue abierto"})
 	}
 	for _, o := range f.Others {
-		named := slices.ContainsFunc(rest, func(i pendingItem) bool {
-			return slices.ContainsFunc(rePRNumber.FindAllStringSubmatch(i.Text, -1), func(m []string) bool { return m[1] == strconv.Itoa(o.Number) })
-		})
-		if !named {
+		if !slices.ContainsFunc(rest, func(i pendingItem) bool { return i.mentions(o.Number) }) {
 			rest = append(rest, pendingItem{"pr", fmt.Sprintf("pr#%d sigue abierto", o.Number)})
 		}
 	}
@@ -648,8 +731,10 @@ func stoppedText(ws string, t turnState) string {
 	if l.At != t.At || l.Failed {
 		return t.Text
 	}
-	var f pendingFacts
-	readJSONFile(pendingFactsFile(ws), &f)
+	f := readPendingFacts(ws)
+	if !f.Known {
+		return t.Text
+	}
 	return pendingText(f.apply(l.Items))
 }
 

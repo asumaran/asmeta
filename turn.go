@@ -106,6 +106,10 @@ type turnState struct {
 	// Inferred marks a stop taken from herdr's status. It is a guess, so any
 	// hook overrides it.
 	Inferred bool `json:"inferred,omitempty"`
+	// Said is a hash of the message a plain stop ended with. A Stop hook can
+	// make the agent go on and stop again in the same turn: another stop, whose
+	// pending list is another one.
+	Said string `json:"said,omitempty"`
 }
 
 // age is how long before now the state was set.
@@ -208,7 +212,7 @@ func (t turnState) next(p hookPayload, now time.Time) (turnState, bool) {
 	if p.PromptID != "" && p.PromptID != t.Prompt {
 		to.Prompt, to.PrevPrompt = p.PromptID, t.Prompt
 	}
-	if to.Kind == t.Kind && to.Text == t.Text && to.Prompt == t.Prompt && to.Inferred == t.Inferred &&
+	if to.Kind == t.Kind && to.Text == t.Text && to.Prompt == t.Prompt && to.Inferred == t.Inferred && to.Said == t.Said &&
 		to.Dialog == t.Dialog && to.DialogTool == t.DialogTool && to.DialogKey == t.DialogKey {
 		return t, false
 	}
@@ -222,7 +226,7 @@ func (t turnState) next(p hookPayload, now time.Time) (turnState, bool) {
 // only once it has held for a moment (runStatus, refreshStops).
 func (t turnState) withStatus(status string, now time.Time) (turnState, bool) {
 	to := t
-	to.Dialog, to.DialogTool, to.DialogKey, to.Seen, to.Inferred = false, "", "", false, false
+	to.Dialog, to.DialogTool, to.DialogKey, to.Seen, to.Inferred, to.Said = false, "", "", false, false, ""
 	switch {
 	case status == "working" && t.Dialog:
 		to.Kind, to.Text = turnWorking, textWorking
@@ -317,7 +321,7 @@ func stopState(p hookPayload) turnState {
 	if len(p.SessionCrons) > 0 {
 		return turnState{Kind: turnWaiting, Text: stopText("espera: ", "cron "+p.SessionCrons[0].Prompt)}
 	}
-	return turnState{Kind: turnStopped, Text: textStopped}
+	return turnState{Kind: turnStopped, Text: textStopped, Said: inputKey([]byte(p.LastMessage))}
 }
 
 // neverEnds says whether a background shell is a server, a tunnel or a
@@ -769,19 +773,25 @@ func handleHook(pane string, p hookPayload, now time.Time) {
 	}
 	if t := readTurn(known); t.At != 0 {
 		if _, changed := t.next(p, now); !changed && !unpublished(paneWorkspace(known)) {
-			if p.Event == "Stop" {
-				queuePending(known, p) // a Stop hook made the agent go on: same state, more said
-			}
 			return
 		}
 	}
 	known = followPane(pane, known, p.SessionID)
-	changed := updateTurn(known, func(t turnState) (turnState, turnChange) { return saveIf(t.next(p, now)) })
+	queued := false
+	changed := updateTurn(known, func(t turnState) (turnState, turnChange) {
+		to, changed := t.next(p, now)
+		if changed {
+			queued = queuePending(known, to, p.LastMessage)
+		}
+		return saveIf(to, changed)
+	})
 	if ws := paneWorkspace(known); changed || unpublished(ws) {
 		publishStop(ws, known)
 	}
-	if changed || p.Event == "Stop" {
-		queuePending(known, p)
+	if queued {
+		if err := startPendingDrain(); err != nil {
+			logf("pending drain: %v", err)
+		}
 	}
 }
 

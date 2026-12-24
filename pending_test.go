@@ -27,6 +27,8 @@ func TestParsePending(t *testing.T) {
 		{"no tag", "No queda nada pendiente.", nil, false},
 		{"cut short", "<pending>\n[pr] Mergear", nil, false},
 		{"an item that says nothing", "<pending>\n[other] Nada pendiente\n</pending>", nil, false},
+		{"a label alone", "<pending>\n[pr]\n</pending>", nil, false},
+		{"empty, then one cut short", "<pending/> No:\n<pending>\n[pr] Merg", nil, false},
 		{"no answer", "", nil, false},
 	}
 	for _, c := range cases {
@@ -51,12 +53,16 @@ func TestPendingFacts(t *testing.T) {
 		{"merged", pendingFacts{PR: pr("merged", "failure", true)}, []pendingItem{merge, ci, deploy}, "falta: Desplegar"},
 		{"closed, only the PR was left", pendingFacts{PR: pr("closed", "", false)}, []pendingItem{merge}, textNothing},
 		{"merged, but the item is about another PR", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{other}, "falta: Mergear el PR 99"},
+		{"PR99 is another PR too", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear PR99"}}, "falta: Mergear PR99"},
+		{"merged, and the item names its issue", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear el PR 12 (cierra #45)"}}, textNothing},
+		{"another PR does not hide the open one", pendingFacts{PR: pr("open", "", false)}, []pendingItem{other}, "falta: Mergear el PR 99 (+1)"},
 		{"failed CI first, said once", pendingFacts{PR: pr("open", "failure", false)}, []pendingItem{merge, ci}, "falta: arreglar CI en pr#12 (+1)"},
 		{"conflicts", pendingFacts{PR: pr("draft", "", true)}, []pendingItem{deploy}, "falta: resolver conflictos en pr#12 (+1)"},
 		{"an open PR is never nothing", pendingFacts{PR: pr("open", "success", false)}, nil, "falta: pr#12 sigue abierto"},
 		{"another PR of the ticket", pendingFacts{PR: pr("merged", "", false), Others: []pendingPR{{34, "open", "", false}}}, []pendingItem{merge}, "falta: pr#34 sigue abierto"},
 		{"another PR already named", pendingFacts{Others: []pendingPR{{99, "open", "", false}}}, []pendingItem{other}, "falta: Mergear el PR 99"},
-		{"ticket done", pendingFacts{TicketDone: true}, []pendingItem{ticket, deploy}, "falta: Desplegar"},
+		{"ticket done", pendingFacts{TicketDone: true, Ticket: "ABC-1"}, []pendingItem{ticket, deploy}, "falta: Desplegar"},
+		{"another ticket", pendingFacts{TicketDone: true, Ticket: "ABC-1"}, []pendingItem{{"ticket", "Cerrar ABC-2"}}, "falta: Cerrar ABC-2"},
 	}
 	for _, c := range cases {
 		if got := pendingText(c.facts.apply(c.items)); got != c.want {
@@ -72,17 +78,21 @@ func TestPendingFacts(t *testing.T) {
 func TestFactsOf(t *testing.T) {
 	prs := emptySharedPRs()
 	prs.Branches["me/a"] = map[string]sharedBranch{}
-	for n, branch := range map[int]string{1: "ABC-1", 2: "claude/abc-1-more", 3: "claude/abc-1-old", 4: "ABC-12"} {
+	for n, branch := range map[int]string{1: "ABC-1", 2: "claude/abc-1-more", 3: "claude/abc-1-old", 4: "ABC-12", 5: "abc-1-unchecked"} {
 		u := fmt.Sprintf("https://github.com/me/a/pull/%d", n)
 		state := "open"
 		if n == 3 {
 			state = "merged"
 		}
-		prs.Branches["me/a"][branch] = sharedBranch{URL: &u}
+		at := time.Now()
+		if n == 5 {
+			at = at.Add(-2 * pendingFresh)
+		}
+		prs.Branches["me/a"][branch] = sharedBranch{URL: &u, CheckedAt: at}
 		prs.Pulls[u] = sharedPR{Number: n, State: state, Checks: "failure", Mergeable: "conflicting"}
 	}
 	w := &workspace{path: gitRepo(t, "me/a", "ABC-1"), ticket: "ABC-1", ticketState: "done", prURL: "https://github.com/me/a/pull/1"}
-	want := pendingFacts{PR: pendingPR{1, "open", "failure", true}, Others: []pendingPR{{2, "open", "failure", true}}, TicketDone: true}
+	want := pendingFacts{Known: true, Ticket: "ABC-1", PR: pendingPR{1, "open", "failure", true}, Others: []pendingPR{{2, "open", "failure", true}}, TicketDone: true}
 	if got := factsOf(w, prs); !reflect.DeepEqual(got, want) {
 		t.Errorf("facts = %+v", got)
 	}
@@ -147,10 +157,12 @@ func TestPendingDrain(t *testing.T) {
 	}
 
 	// The PR turned out to be red: the text follows without another call.
-	writeJSONFile(pendingFactsFile("w1"), pendingFacts{PR: pendingPR{12, "open", "failure", false}})
+	writeJSONFile(pendingFactsFile("w1"), pendingFacts{Known: true, PR: pendingPR{12, "open", "failure", false}})
 	publishStop("w1", "")
 	h.want(t, shown("w1", "stopped", "falta: arreglar CI en pr#12 (+2)"))
-	os.Remove(pendingFactsFile("w1"))
+	os.Remove(pendingFactsFile("w1")) // a list with no facts is not trusted
+	publishStop("w1", "")
+	h.want(t, shown("w1", "stopped", textStopped))
 
 	// The next stop does not show the list of this one, nor when it fails.
 	run1("UserPromptSubmit", `"prompt_id":"p2"`)
@@ -202,6 +214,13 @@ func TestPendingOwnAccount(t *testing.T) {
 	if !ownTranscript(foreign, filepath.Join(home, ".claude-work")) {
 		t.Error("its own account may read it")
 	}
+	link := filepath.Join(home, ".claude", "projects", "x", "link.jsonl")
+	if err := os.Symlink(foreign, link); err != nil {
+		t.Fatal(err)
+	}
+	if ownTranscript(link, "") {
+		t.Error("a link into another account is that account's")
+	}
 	env := accountEnv([]string{"PATH=/bin", "ANTHROPIC_API_KEY=x", "CLAUDE_CODE_OAUTH_TOKEN=x", "CLAUDE_CONFIG_DIR=/a"}, "/b")
 	if !slices.Equal(env, []string{"PATH=/bin", "CLAUDE_CONFIG_DIR=/b"}) {
 		t.Errorf("env = %v", env)
@@ -218,6 +237,7 @@ func TestPendingUrgency(t *testing.T) {
 			writeJSONFile(pendingFile(session), pendingList{At: at, Items: items})
 		}
 	}
+	writeJSONFile(pendingFactsFile("w1"), pendingFacts{Known: true})
 	set("w1:p1", "s1", time.Hour, []pendingItem{{"other", "Probar"}})
 	set("w1:p2", "s2", time.Minute, []pendingItem{})
 	publishStop("w1", "")
@@ -246,6 +266,18 @@ func TestRepublishPending(t *testing.T) {
 		republishPending(w, prs)
 		h.want(t) // nothing new to say
 	}
+
+	// A pass that loaded the cache before the last refresh changes nothing.
+	prs.LastQueryStartedAt = time.Now()
+	republishPending(w, prs)
+	old := emptySharedPRs()
+	old.LastQueryStartedAt = prs.LastQueryStartedAt.Add(-time.Minute)
+	old.Pulls[u] = sharedPR{Number: 1, State: "open"}
+	republishPending(w, old)
+	h.want(t)
+	if readPendingFacts("w1").PR.State != "merged" {
+		t.Error("older facts replaced newer ones")
+	}
 }
 
 func TestConversation(t *testing.T) {
@@ -255,15 +287,18 @@ func TestConversation(t *testing.T) {
 		`{"type":"assistant","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"limit"}]}}` + "\n" +
 		`{"type":"user","message":{"content":[{"type":"tool_result","content":"secret output"}]}}` + "\n" +
 		`{"type":"user","message":{"content":"<command-name>/myship</command-name><command-args>now</command-args>"}}` + "\n" +
-		"not json \"message\"\n" + chat("assistant", "Listo")
+		"not json \"message\"\n" +
+		`{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"No despliegues"}}` + "\n" +
+		`{"type":"attachment","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"done"}}` + "\n" +
+		chat("assistant", "Listo")
 	msgs := parseConversation([]byte(data))
-	if got := conversationTail(msgs); got != "USUARIO: Hola\n\nUSUARIO: /myship now\n\nAGENTE: Listo" {
+	if got := conversationTail(msgs); got != "USUARIO: Hola\n\nUSUARIO: /myship now\n\nUSUARIO: No despliegues\n\nAGENTE: Listo" {
 		t.Errorf("conversation: %q", got)
 	}
-	if got := withLast(msgs, "Listo"); len(got) != 3 {
+	if got := withLast(msgs, "Listo"); len(got) != 4 {
 		t.Error("a message already there is not repeated")
 	}
-	if got := withLast(msgs, "Otro"); len(got) != 4 || got[3].text != "Otro" {
+	if got := withLast(msgs, "Otro"); len(got) != 5 || got[4].text != "Otro" {
 		t.Error("a message the transcript lacks is added")
 	}
 	long := conversationTail([]chatMsg{{user: true, text: strings.Repeat("a", 50000)}, {text: strings.Repeat("b", 50000) + "FIN"}})
@@ -322,5 +357,85 @@ func TestPendingEval(t *testing.T) {
 	}
 	if !evalPasses(40, 0, 50) || evalPasses(39, 0, 50) || evalPasses(50, 1, 50) || evalPasses(0, 0, 0) {
 		t.Error("the bar is 80% and no false nothing")
+	}
+}
+
+// What happens while the model answers decides whether its list still counts.
+func TestPendingRaces(t *testing.T) {
+	h, transcript, drains := pendingSetup(t)
+	stop := func(prompt, last string) {
+		run1("Stop", fmt.Sprintf(`"transcript_path":%q,"prompt_id":%q,"last_assistant_message":%q`, transcript, prompt, last))
+	}
+	var during func()
+	askModelAs = func(_, prompt string) string {
+		if f := during; f != nil {
+			during = nil
+			f()
+		}
+		if strings.Contains(prompt, "AGENTE: Segundo") {
+			return "<pending>\n[other] Del segundo\n</pending>"
+		}
+		return "<pending/>"
+	}
+
+	// The user goes on: the list is dropped.
+	stop("p1", "Primero")
+	during = func() { run1("UserPromptSubmit", `"prompt_id":"p2"`) }
+	runPendingDrain()
+	h.want(t, shown("w1", "stopped", textStopped), shown("w1", "working", textWorking))
+
+	// A Stop hook made the agent say more in the same turn: the first list
+	// never shows, and the drain at work takes the second stop too.
+	stop("p2", "Primero")
+	during = func() { stop("p2", "Segundo") }
+	runPendingDrain()
+	h.want(t, shown("w1", "stopped", textStopped), shown("w1", "stopped", textStopped), shown("w1", "stopped", "falta: Del segundo"))
+
+	// A late Stop of the turn before is not queued.
+	n := *drains
+	stop("p1", "Primero")
+	if *drains != n || len(pendingQueued()) != 0 {
+		t.Error("a late Stop was queued")
+	}
+
+	// herdr does not say what the workspace is: no list.
+	stop("p3", "Primero")
+	h.calls = nil
+	t.Setenv("HERDR_BIN_PATH", "/usr/bin/false")
+	runPendingDrain()
+	h.want(t, shown("w1", "stopped", textStopped))
+}
+
+func TestModelFailure(t *testing.T) {
+	old := claudeBin
+	t.Cleanup(func() { claudeBin = old })
+	claudeBin = filepath.Join(t.TempDir(), "claude")
+	for _, code := range []string{"0", "1"} {
+		if err := os.WriteFile(claudeBin, []byte("#!/bin/sh\ncat >/dev/null\necho '<pending/>'\nexit "+code+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := parsePending(askModelAs("", "x")); ok != (code == "0") {
+			t.Errorf("exit %s: ok = %v", code, ok)
+		}
+	}
+}
+
+// The spaces whose PR a drain's refresh saw change get a regular run.
+func TestDrainPassesChangesOn(t *testing.T) {
+	pendingSetup(t)
+	home := os.Getenv("HOME")
+	repo := gitRepo(t, "me/a", "feat/x")
+	list := fmt.Sprintf(`{"result":{"workspaces":[{"workspace_id":"w1","label":"one"},{"workspace_id":"w2","label":"two","worktree":{"checkout_path":%q}}]}}`, repo)
+	os.WriteFile(os.Getenv("HERDR_BIN_PATH"), []byte("#!/bin/sh\necho '"+list+"'\n"), 0o755)
+	answer := `{"data":{"r0":{"b0":{"nodes":[{"number":7,"state":"OPEN","title":"x","url":"https://github.com/me/a/pull/7","headRefName":"feat/x","headRepository":{"nameWithOwner":"me/a"}}]}}}}`
+	os.WriteFile(filepath.Join(home, "gh"), []byte("#!/bin/sh\necho '"+answer+"'\n"), 0o755)
+	t.Setenv("PATH", home+":/usr/bin:/bin")
+	t.Setenv("GH_ACCOUNTS_MAP", filepath.Join(home, "none"))
+	var passed []string
+	old := startPass
+	t.Cleanup(func() { startPass = old })
+	startPass = func(ids []string) error { passed = append(passed, ids...); return nil }
+	if _, known := refreshForPending("w1"); !known || !slices.Equal(passed, []string{"w2"}) {
+		t.Errorf("known %v, passed %v", known, passed)
 	}
 }

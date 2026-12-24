@@ -118,6 +118,13 @@ func evalCases() []evalCase {
 		dir := filepath.Join(home, account)
 		files, _ := filepath.Glob(filepath.Join(dir, "projects", "*", "*.jsonl"))
 		for _, f := range files {
+			configDir := dir
+			if account == ".claude" {
+				configDir = ""
+			}
+			if !ownTranscript(f, configDir) {
+				continue // a link into another account
+			}
 			data, err := os.ReadFile(f)
 			if err != nil {
 				continue
@@ -126,10 +133,7 @@ func evalCases() []evalCase {
 			if !ok {
 				continue
 			}
-			c.account, c.session = account, strings.TrimSuffix(filepath.Base(f), ".jsonl")
-			if account != ".claude" {
-				c.configDir = dir
-			}
+			c.account, c.configDir, c.session = account, configDir, strings.TrimSuffix(filepath.Base(f), ".jsonl")
 			cases = append(cases, c)
 		}
 	}

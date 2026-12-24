@@ -244,7 +244,13 @@ without a migration, or every descriptor is generated again.
   model with the session's `CLAUDE_CONFIG_DIR`, passes on no credential of its
   own environment (`accountEnv`) and refuses a transcript outside that
   directory (`ownTranscript`). It asks GitHub for every workspace, not one,
-  because `LastQueryStartedAt` makes waiting refreshes count on that.
+  because `LastQueryStartedAt` makes waiting refreshes count on that, and the
+  spaces whose PR changed get a regular run of their own (`startPass`), which
+  also makes descriptors and regroups.
+- `turnState.Said` (a hash of the last message) tells apart two stops of one
+  turn, when a Stop hook makes the agent go on. Without facts for the workspace
+  (`pendingFacts.Known`) no list shows: an unknown open PR would read as
+  nothing left.
 - `HERDR_PANE_ID` keeps the id a pane started with; after a move to another
   workspace `pane get` answers it with the new one (`followPane`), kept in
   `turns/<old pane id>.moved` so the next hooks need not ask.
