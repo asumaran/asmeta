@@ -63,8 +63,8 @@ from the bash prompt and keys (`promptVersion` 2).
   (`--status`, herdr's `pane.agent_status_changed`), the mapping
   (`turnState.next`, `turnState.withStatus`), `refreshStops` (every regular
   run, before any network work).
-- `pending.go`: what is left to do in a stopped space (`falta: <first> (+N)`,
-  `paró: sin pendientes conocidos`), off by default (`pendingDefault`):
+- `pending.go`: what is left to do in a stopped space (`pending: <first> (+N)`,
+  `stopped: nothing known pending`), off by default (`pendingDefault`):
   `queuePending` (the hook's side), `runPendingDrain` (`--pending-drain`,
   detached), `pendingPrompt` and `parsePending` (the model's list),
   `pendingFacts` (what the PR and ticket caches prove), `stoppedText`.
@@ -201,7 +201,7 @@ without a migration, or every descriptor is generated again.
 - The identity (`identity/<id>`) includes the Claude session id, so a
   `/clear` shows on the next focus despite the throttle.
 - `$stop` has its own source (`asmeta-turn`), is never in `published/` and
-  waits for no model: whatever is not certain reads as `paró: sin revisar`. The
+  waits for no model: whatever is not certain reads as `stopped: not checked`. The
   hooks themselves are installed by the user's dotfiles, async, for Stop,
   StopFailure, UserPromptSubmit, Notification, PermissionRequest, SessionEnd,
   PreToolUse, PostToolUse and PostToolUseFailure.
@@ -234,7 +234,7 @@ without a migration, or every descriptor is generated again.
   evaluation again, and tuning only on sessions outside its sample (`skip`).
 - A list counts only for the stop it was made for (`pendingList.At` is the
   `turnState.At` of that stop); without one, or when the model gave no
-  `<pending>` tag, `$stop` stays `paró: sin revisar`. Among stopped panes of a
+  `<pending>` tag, `$stop` stays `stopped: not checked`. Among stopped panes of a
   space, one with something left wins, and one nobody knows about beats "no
   known pending items" (`stopRank`).
 - The list is worded at every publish from `pending/` and `pending-facts/`, so

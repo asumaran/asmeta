@@ -79,17 +79,17 @@ restart; the descriptors of the workspaces it affects are written again on
 their next refresh.
 
 `$stop` says why the Claude agent of a space stopped, which herdr's own state
-does not: `trabajando`, `espera: <what>` (a background task or a cron will wake
-it), `te espera: <question>` (a question, a permission or a plan needs you),
-`se cortó` (an API error) or `paró: sin revisar`. `$stop_kind` is the same as a
+does not: `working`, `waiting: <what>` (a background task or a cron will wake
+it), `needs you: <question>` (a question, a permission or a plan needs you),
+`cut off` (an API error) or `stopped: not checked`. `$stop_kind` is the same as a
 word: `working`, `waiting`, `user`, `failed`, `stopped`. With several agents in
 a space the most urgent one shows. It needs `asmeta --hook` as an async command
 hook in Claude Code's `settings.json`, for `UserPromptSubmit`, `PreToolUse`,
 `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `Notification`, `Stop`,
 `StopFailure` and `SessionEnd`; without the hooks both tokens stay empty.
 
-With `on` in `~/.config/asmeta/pending`, `paró: sin revisar` becomes
-`falta: <first> (+N)` or `paró: sin pendientes conocidos` a few seconds after
+With `on` in `~/.config/asmeta/pending`, `stopped: not checked` becomes
+`pending: <first> (+N)` or `stopped: nothing known pending` a few seconds after
 the stop: Claude Haiku reads the end of the session, with that session's own
 account, and lists what is left; the pull request and the ticket correct it (a
 merged PR drops its items, a failed CI comes first). It is off by default

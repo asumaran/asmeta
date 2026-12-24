@@ -22,7 +22,7 @@ package main
 // in either order, and the payload carries no timestamp. It does carry a
 // prompt_id per turn; together with turnGrace it tells a late event from a
 // new one (turnState.next). Whatever is not known for sure reads as
-// "paró: sin revisar", never as something more precise.
+// "stopped: not checked", never as something more precise.
 //
 // The lock covers only reading and writing a state file, never a herdr call,
 // so a slow server cannot make a hook lose its event. Reports need no lock:
@@ -72,10 +72,10 @@ const (
 )
 
 const (
-	textWorking = "trabajando"
-	textFailed  = "se cortó"
-	textStopped = "paró: sin revisar"
-	textBlocked = "te espera: revisar el pane"
+	textWorking = "working"
+	textFailed  = "cut off"
+	textStopped = "stopped: not checked"
+	textBlocked = "needs you: check the pane"
 )
 
 // turnUrgency orders the kinds when a workspace has several agents.
@@ -189,7 +189,7 @@ func (t turnState) next(p hookPayload, now time.Time) (turnState, bool) {
 		switch {
 		case p.NotificationType == "permission_prompt" && t.Kind != turnUser:
 			// The only word of a subagent's permission. Its message is generic.
-			to = turnState{Kind: turnUser, Text: "te espera: permiso", Dialog: true}
+			to = turnState{Kind: turnUser, Text: "needs you: permission", Dialog: true}
 		case p.NotificationType == "idle_prompt" && (t.Kind == turnWorking || t.Dialog):
 			to = turnState{Kind: turnStopped, Text: textStopped}
 		default:
@@ -287,9 +287,9 @@ func dialogState(p hookPayload) turnState {
 	what := ""
 	switch {
 	case p.ToolName == "ExitPlanMode":
-		what = "aprobar el plan"
+		what = "approve the plan"
 	case p.ToolName == "AskUserQuestion":
-		what = "una respuesta"
+		what = "an answer"
 		if len(in.Questions) > 0 && oneLine(in.Questions[0].Question) != "" {
 			what = in.Questions[0].Question
 		}
@@ -298,9 +298,9 @@ func dialogState(p hookPayload) turnState {
 		if in.FilePath != "" {
 			file = p.ToolName + " " + filepath.Base(in.FilePath)
 		}
-		what = "permiso: " + firstText(in.Description, in.Command, file, p.ToolName)
+		what = "permission: " + firstText(in.Description, in.Command, file, p.ToolName)
 	}
-	return turnState{Kind: turnUser, Text: stopText("te espera: ", what),
+	return turnState{Kind: turnUser, Text: stopText("needs you: ", what),
 		Dialog: true, DialogTool: p.ToolName, DialogKey: inputKey(p.ToolInput)}
 }
 
@@ -308,7 +308,7 @@ func dialogState(p hookPayload) turnState {
 // background job, and with neither nobody has checked why it stopped.
 func stopState(p hookPayload) turnState {
 	if q := closingQuestion(p.LastMessage); q != "" {
-		return turnState{Kind: turnUser, Text: stopText("te espera: ", q)}
+		return turnState{Kind: turnUser, Text: stopText("needs you: ", q)}
 	}
 	for _, t := range p.BackgroundTasks {
 		if t.Status != "running" && t.Status != "pending" {
@@ -317,10 +317,10 @@ func stopState(p hookPayload) turnState {
 		if t.Type == "shell" && neverEnds(t.Command) {
 			continue
 		}
-		return turnState{Kind: turnWaiting, Text: stopText("espera: ", firstText(t.Description, t.Command, t.Type))}
+		return turnState{Kind: turnWaiting, Text: stopText("waiting: ", firstText(t.Description, t.Command, t.Type))}
 	}
 	if len(p.SessionCrons) > 0 {
-		return turnState{Kind: turnWaiting, Text: stopText("espera: ", "cron "+p.SessionCrons[0].Prompt)}
+		return turnState{Kind: turnWaiting, Text: stopText("waiting: ", "cron "+p.SessionCrons[0].Prompt)}
 	}
 	to := turnState{Kind: turnStopped, Text: textStopped}
 	if pendingOn() {

@@ -55,31 +55,31 @@ func TestPendingFacts(t *testing.T) {
 		items []pendingItem
 		want  string
 	}{
-		{"nothing known", pendingFacts{}, []pendingItem{merge, deploy}, "falta: Mergear el PR (+1)"},
+		{"nothing known", pendingFacts{}, []pendingItem{merge, deploy}, "pending: Mergear el PR (+1)"},
 		{"nothing at all", pendingFacts{}, nil, textNothing},
-		{"merged", pendingFacts{PR: pr("merged", "failure", true)}, []pendingItem{merge, ci, deploy}, "falta: Desplegar"},
+		{"merged", pendingFacts{PR: pr("merged", "failure", true)}, []pendingItem{merge, ci, deploy}, "pending: Desplegar"},
 		{"closed, only the PR was left", pendingFacts{PR: pr("closed", "", false)}, []pendingItem{merge}, textNothing},
-		{"merged, but the item is about another PR", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{other}, "falta: Mergear el PR 99"},
-		{"PR99 is another PR too", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear PR99"}}, "falta: Mergear PR99"},
+		{"merged, but the item is about another PR", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{other}, "pending: Mergear el PR 99"},
+		{"PR99 is another PR too", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear PR99"}}, "pending: Mergear PR99"},
 		{"merged, and the item names its issue", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear el PR 12 (cierra #45)"}}, textNothing},
-		{"another PR does not hide the open one", pendingFacts{PR: pr("open", "", false)}, []pendingItem{other}, "falta: Mergear el PR 99 (+1)"},
-		{"one of several is open: Mergear los PRs #12 y #13", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear los PRs #12 y #13"}}, "falta: Mergear los PRs #12 y #13"},
-		{"one of several is open: Mergear #12 y #13", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear #12 y #13"}}, "falta: Mergear #12 y #13"},
-		{"one of several is open: Mergear PRs 12 y 13", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear PRs 12 y 13"}}, "falta: Mergear PRs 12 y 13"},
-		{"one of several is open: Mergear el PR 12 y el PR 13", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear el PR 12 y el PR 13"}}, "falta: Mergear el PR 12 y el PR 13"},
-		{"one of several is open: Mergear PR 12, 13", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear PR 12, 13"}}, "falta: Mergear PR 12, 13"},
-		{"one of several is open: Mergear los dos PRs", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear los dos PRs"}}, "falta: Mergear los dos PRs"},
-		{"one of several is open: Mergear otro-repo#12", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear otro-repo#12"}}, "falta: Mergear otro-repo#12"},
+		{"another PR does not hide the open one", pendingFacts{PR: pr("open", "", false)}, []pendingItem{other}, "pending: Mergear el PR 99 (+1)"},
+		{"one of several is open: Mergear los PRs #12 y #13", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear los PRs #12 y #13"}}, "pending: Mergear los PRs #12 y #13"},
+		{"one of several is open: Mergear #12 y #13", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear #12 y #13"}}, "pending: Mergear #12 y #13"},
+		{"one of several is open: Mergear PRs 12 y 13", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear PRs 12 y 13"}}, "pending: Mergear PRs 12 y 13"},
+		{"one of several is open: Mergear el PR 12 y el PR 13", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear el PR 12 y el PR 13"}}, "pending: Mergear el PR 12 y el PR 13"},
+		{"one of several is open: Mergear PR 12, 13", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear PR 12, 13"}}, "pending: Mergear PR 12, 13"},
+		{"one of several is open: Mergear los dos PRs", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear los dos PRs"}}, "pending: Mergear los dos PRs"},
+		{"one of several is open: Mergear otro-repo#12", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear otro-repo#12"}}, "pending: Mergear otro-repo#12"},
 		{"all are done: Mergear los PRs #12 y #13", pendingFacts{PR: pr("merged", "", false), Done: []int{12, 13}}, []pendingItem{{"pr", "Mergear los PRs #12 y #13"}}, textNothing},
 		{"all are done: Mergear #12 y #13", pendingFacts{PR: pr("merged", "", false), Done: []int{12, 13}}, []pendingItem{{"pr", "Mergear #12 y #13"}}, textNothing},
 		{"all are done: Mergear PRs 12 y 13", pendingFacts{PR: pr("merged", "", false), Done: []int{12, 13}}, []pendingItem{{"pr", "Mergear PRs 12 y 13"}}, textNothing},
-		{"failed CI first, said once", pendingFacts{PR: pr("open", "failure", false)}, []pendingItem{merge, ci}, "falta: arreglar CI en pr#12 (+1)"},
-		{"conflicts", pendingFacts{PR: pr("draft", "", true)}, []pendingItem{deploy}, "falta: resolver conflictos en pr#12 (+1)"},
-		{"an open PR is never nothing", pendingFacts{PR: pr("open", "success", false)}, nil, "falta: pr#12 sigue abierto"},
-		{"another PR of the ticket", pendingFacts{PR: pr("merged", "", false), Others: []pendingPR{{34, "open", "", false}}}, []pendingItem{merge}, "falta: pr#34 sigue abierto"},
-		{"another PR already named", pendingFacts{Others: []pendingPR{{99, "open", "", false}}}, []pendingItem{other}, "falta: Mergear el PR 99"},
-		{"ticket done", pendingFacts{TicketDone: true, Ticket: "ABC-1"}, []pendingItem{ticket, deploy}, "falta: Desplegar"},
-		{"another ticket", pendingFacts{TicketDone: true, Ticket: "ABC-1"}, []pendingItem{{"ticket", "Cerrar ABC-2"}}, "falta: Cerrar ABC-2"},
+		{"failed CI first, said once", pendingFacts{PR: pr("open", "failure", false)}, []pendingItem{merge, ci}, "pending: fix CI on pr#12 (+1)"},
+		{"conflicts", pendingFacts{PR: pr("draft", "", true)}, []pendingItem{deploy}, "pending: resolve conflicts on pr#12 (+1)"},
+		{"an open PR is never nothing", pendingFacts{PR: pr("open", "success", false)}, nil, "pending: pr#12 is still open"},
+		{"another PR of the ticket", pendingFacts{PR: pr("merged", "", false), Others: []pendingPR{{34, "open", "", false}}}, []pendingItem{merge}, "pending: pr#34 is still open"},
+		{"another PR already named", pendingFacts{Others: []pendingPR{{99, "open", "", false}}}, []pendingItem{other}, "pending: Mergear el PR 99"},
+		{"ticket done", pendingFacts{TicketDone: true, Ticket: "ABC-1"}, []pendingItem{ticket, deploy}, "pending: Desplegar"},
+		{"another ticket", pendingFacts{TicketDone: true, Ticket: "ABC-1"}, []pendingItem{{"ticket", "Cerrar ABC-2"}}, "pending: Cerrar ABC-2"},
 	}
 	for _, c := range cases {
 		if got := pendingText(c.facts.apply(c.items)); got != c.want {
@@ -165,7 +165,7 @@ func TestPendingDrain(t *testing.T) {
 		t.Fatalf("a stop starts one drain, got %d", *drains)
 	}
 	runPendingDrain()
-	h.want(t, shown("w1", "stopped", "falta: Probar el login (+1)"))
+	h.want(t, shown("w1", "stopped", "pending: Probar el login (+1)"))
 	if len(prompts) != 1 || strings.Count(prompts[0], "Listo, falta probarlo.") != 1 || !strings.Contains(prompts[0], "USUARIO: Arregla el login") {
 		t.Errorf("prompts: %q", prompts)
 	}
@@ -176,7 +176,7 @@ func TestPendingDrain(t *testing.T) {
 	// The PR turned out to be red: the text follows without another call.
 	writeJSONFile(pendingFactsFile("w1"), pendingFacts{Known: true, PR: pendingPR{12, "open", "failure", false}})
 	publishStop("w1", "")
-	h.want(t, shown("w1", "stopped", "falta: arreglar CI en pr#12 (+2)"))
+	h.want(t, shown("w1", "stopped", "pending: fix CI on pr#12 (+2)"))
 	os.Remove(pendingFactsFile("w1")) // a list with no facts is not trusted
 	publishStop("w1", "")
 	h.want(t, shown("w1", "stopped", textStopped))
@@ -258,7 +258,7 @@ func TestPendingUrgency(t *testing.T) {
 	set("w1:p1", "s1", time.Hour, []pendingItem{{"other", "Probar"}})
 	set("w1:p2", "s2", time.Minute, []pendingItem{})
 	publishStop("w1", "")
-	h.want(t, shown("w1", "stopped", "falta: Probar"))
+	h.want(t, shown("w1", "stopped", "pending: Probar"))
 	set("w1:p1", "s3", time.Hour, nil)
 	publishStop("w1", "")
 	h.want(t, shown("w1", "stopped", textStopped)) // one unknown: not "nothing"
@@ -276,7 +276,7 @@ func TestRepublishPending(t *testing.T) {
 	u := "https://github.com/me/a/pull/1"
 	prs := emptySharedPRs()
 	w := &workspace{id: "w1", path: "/x", prURL: u}
-	for _, c := range []struct{ state, want string }{{"open", "falta: Mergear el PR"}, {"merged", textNothing}} {
+	for _, c := range []struct{ state, want string }{{"open", "pending: Mergear el PR"}, {"merged", textNothing}} {
 		prs.Pulls[u] = sharedPR{Number: 1, State: c.state}
 		republishPending(w, prs)
 		h.want(t, shown("w1", "stopped", c.want))
@@ -406,7 +406,7 @@ func TestPendingRaces(t *testing.T) {
 	stop("p2", "Primero")
 	during = func() { stop("p2", "Segundo") }
 	runPendingDrain()
-	h.want(t, shown("w1", "stopped", textStopped), shown("w1", "stopped", textStopped), shown("w1", "stopped", "falta: Del segundo"))
+	h.want(t, shown("w1", "stopped", textStopped), shown("w1", "stopped", textStopped), shown("w1", "stopped", "pending: Del segundo"))
 
 	// A late Stop of the turn before is not queued.
 	n := *drains
@@ -517,7 +517,7 @@ func TestPendingUnsure(t *testing.T) {
 	writeJSONFile(turnFile("w1:p1"), turnState{Kind: turnStopped, Text: textStopped, Session: "s1", At: at})
 	h.agents = `{"agent":"claude","pane_id":"w1:p1"}`
 	writeJSONFile(pendingFactsFile("w1"), pendingFacts{Known: true, Unsure: true, PR: pendingPR{12, "merged", "", false}})
-	for want, items := range map[string][]pendingItem{textStopped: {{"pr", "Mergear"}}, "falta: Probar": {{"other", "Probar"}}} {
+	for want, items := range map[string][]pendingItem{textStopped: {{"pr", "Mergear"}}, "pending: Probar": {{"other", "Probar"}}} {
 		writeJSONFile(pendingFile("s1"), pendingList{At: at, Items: items})
 		publishStop("w1", "")
 		h.want(t, shown("w1", "stopped", want))
@@ -544,5 +544,5 @@ func TestDrainWaitsForTheState(t *testing.T) {
 	unlock()
 	<-done
 	h.agents = `{"agent":"claude","pane_id":"w1:p1"}`
-	h.want(t, shown("w1", "stopped", "falta: Probar"))
+	h.want(t, shown("w1", "stopped", "pending: Probar"))
 }

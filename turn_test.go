@@ -39,23 +39,23 @@ const (
 
 func TestTurnMapping(t *testing.T) {
 	cases := []struct{ name, event, fields, kind, text string }{
-		{"prompt", "UserPromptSubmit", ``, "working", "trabajando"},
-		{"tool", "PreToolUse", bashInput, "working", "trabajando"},
-		{"tool failed", "PostToolUseFailure", bashInput, "working", "trabajando"},
-		{"question tool", "PreToolUse", askInput, "user", "te espera: Which database?"},
-		{"plan", "PreToolUse", `"tool_name":"ExitPlanMode","tool_input":{"plan":"# x"}`, "user", "te espera: aprobar el plan"},
-		{"permission", "PermissionRequest", bashInput, "user", "te espera: permiso: Slow write"},
-		{"permission on a file", "PermissionRequest", `"tool_name":"Write","tool_input":{"file_path":"/a/b.go","content":"x"}`, "user", "te espera: permiso: Write b.go"},
-		{"permission notice", "Notification", `"notification_type":"permission_prompt"`, "user", "te espera: permiso"},
-		{"stop", "Stop", `"last_assistant_message":"Done."`, "stopped", "paró: sin revisar"},
-		{"stop with a question", "Stop", `"last_assistant_message":"Ready.\n\nShould I push it?"`, "user", "te espera: Should I push it?"},
-		{"background task", "Stop", `"last_assistant_message":"Started.","background_tasks":[` + doneTask + `,` + sleepTask + `]`, "waiting", "espera: Wait for the deploy"},
-		{"question beats waiting", "Stop", `"last_assistant_message":"Push?","background_tasks":[` + sleepTask + `]`, "user", "te espera: Push?"},
-		{"dev server", "Stop", `"last_assistant_message":"Up.","background_tasks":[` + httpTask + `]`, "stopped", "paró: sin revisar"},
-		{"finished task", "Stop", `"background_tasks":[` + doneTask + `]`, "stopped", "paró: sin revisar"},
-		{"subagent", "Stop", `"background_tasks":[{"type":"subagent","status":"running","description":"Look around"}]`, "waiting", "espera: Look around"},
-		{"cron", "Stop", `"background_tasks":[` + httpTask + `],"session_crons":[{"prompt":"check CI"}]`, "waiting", "espera: cron check CI"},
-		{"api error", "StopFailure", `"last_assistant_message":"API Error?"`, "failed", "se cortó"},
+		{"prompt", "UserPromptSubmit", ``, "working", "working"},
+		{"tool", "PreToolUse", bashInput, "working", "working"},
+		{"tool failed", "PostToolUseFailure", bashInput, "working", "working"},
+		{"question tool", "PreToolUse", askInput, "user", "needs you: Which database?"},
+		{"plan", "PreToolUse", `"tool_name":"ExitPlanMode","tool_input":{"plan":"# x"}`, "user", "needs you: approve the plan"},
+		{"permission", "PermissionRequest", bashInput, "user", "needs you: permission: Slow write"},
+		{"permission on a file", "PermissionRequest", `"tool_name":"Write","tool_input":{"file_path":"/a/b.go","content":"x"}`, "user", "needs you: permission: Write b.go"},
+		{"permission notice", "Notification", `"notification_type":"permission_prompt"`, "user", "needs you: permission"},
+		{"stop", "Stop", `"last_assistant_message":"Done."`, "stopped", "stopped: not checked"},
+		{"stop with a question", "Stop", `"last_assistant_message":"Ready.\n\nShould I push it?"`, "user", "needs you: Should I push it?"},
+		{"background task", "Stop", `"last_assistant_message":"Started.","background_tasks":[` + doneTask + `,` + sleepTask + `]`, "waiting", "waiting: Wait for the deploy"},
+		{"question beats waiting", "Stop", `"last_assistant_message":"Push?","background_tasks":[` + sleepTask + `]`, "user", "needs you: Push?"},
+		{"dev server", "Stop", `"last_assistant_message":"Up.","background_tasks":[` + httpTask + `]`, "stopped", "stopped: not checked"},
+		{"finished task", "Stop", `"background_tasks":[` + doneTask + `]`, "stopped", "stopped: not checked"},
+		{"subagent", "Stop", `"background_tasks":[{"type":"subagent","status":"running","description":"Look around"}]`, "waiting", "waiting: Look around"},
+		{"cron", "Stop", `"background_tasks":[` + httpTask + `],"session_crons":[{"prompt":"check CI"}]`, "waiting", "waiting: cron check CI"},
+		{"api error", "StopFailure", `"last_assistant_message":"API Error?"`, "failed", "cut off"},
 	}
 	for _, c := range cases {
 		got, changed := turnState{}.next(hook(t, c.event, c.fields), turnT0)
@@ -218,7 +218,7 @@ func TestClosingQuestion(t *testing.T) {
 			t.Errorf("closingQuestion(%q) = %q, want %q", in, got, want)
 		}
 	}
-	long := stopText("te espera: ", strings.Repeat("ñandú ", 40))
+	long := stopText("needs you: ", strings.Repeat("ñandú ", 40))
 	if n := len([]rune(long)); n > stopMax || !strings.HasSuffix(long, "…") {
 		t.Errorf("a long text is cut: %d %q", n, long)
 	}
@@ -327,7 +327,7 @@ func TestRunHook(t *testing.T) {
 	h := fakeTurns(t)
 	run1("UserPromptSubmit", "")
 	run1("PreToolUse", bashInput) // no change: no report
-	h.want(t, shown("w1", "working", "trabajando"))
+	h.want(t, shown("w1", "working", "working"))
 	run1("SessionEnd", `"reason":"other"`)
 	run1("Stop", "") // late
 	h.want(t, cleared("w1"))
@@ -369,7 +369,7 @@ func TestFailedReportIsRetried(t *testing.T) {
 	h.down = false
 	run1("PreToolUse", bashInput) // changes nothing, but the sidebar is behind
 	run1("PreToolUse", bashInput)
-	h.want(t, shown("w1", "working", "trabajando"))
+	h.want(t, shown("w1", "working", "working"))
 }
 
 func TestMovedPane(t *testing.T) {
@@ -377,7 +377,7 @@ func TestMovedPane(t *testing.T) {
 	run1("UserPromptSubmit", "")
 	h.pane = "w5:p9"
 	run1("Stop", "")
-	h.want(t, shown("w1", "working", "trabajando"), cleared("w1"), shown("w5", "stopped", textStopped))
+	h.want(t, shown("w1", "working", "working"), cleared("w1"), shown("w5", "stopped", textStopped))
 	if got := turnPanes(""); len(got) != 1 || got[0] != "w5:p9" {
 		t.Errorf("the state follows the pane: %v", got)
 	}
@@ -387,12 +387,12 @@ func TestMostUrgentPane(t *testing.T) {
 	// p2 asks; p3 and p4 say they failed, but herdr lists no Claude there.
 	h := fakeTurns(t)
 	h.agents = `{"agent":"claude","pane_id":"w1:p2"},{"agent":"codex","pane_id":"w1:p4"}`
-	writeJSONFile(turnFile("w1:p2"), turnState{Kind: turnUser, Text: "te espera: Push?", Session: "s2", At: 1})
+	writeJSONFile(turnFile("w1:p2"), turnState{Kind: turnUser, Text: "needs you: Push?", Session: "s2", At: 1})
 	writeJSONFile(turnFile("w1:p3"), turnState{Kind: turnFailed, Text: textFailed, Session: "s3", At: 2})
 	writeJSONFile(turnFile("w1:p4"), turnState{Kind: turnFailed, Text: textFailed, Session: "s4", At: 2})
-	writeJSONFile(turnFile("w10:p1"), turnState{Kind: turnUser, Text: "te espera: other", Session: "s5", At: 3})
+	writeJSONFile(turnFile("w10:p1"), turnState{Kind: turnUser, Text: "needs you: other", Session: "s5", At: 3})
 	run1("UserPromptSubmit", "")
-	h.want(t, shown("w1", "user", "te espera: Push?"))
+	h.want(t, shown("w1", "user", "needs you: Push?"))
 	os.Remove(turnFile("w1:p2"))
 	run1("Stop", "")
 	h.want(t, shown("w1", "stopped", textStopped))
@@ -474,14 +474,14 @@ func TestMovedPaneSessionEnd(t *testing.T) {
 
 func TestStartupMarkWaitsForEveryAgent(t *testing.T) {
 	h := fakeTurns(t)
-	setTurn("w1:p1", turnState{Kind: turnUser, Text: "te espera: Push?"}, time.Minute)
+	setTurn("w1:p1", turnState{Kind: turnUser, Text: "needs you: Push?"}, time.Minute)
 	setTurn("w1:p2", turnState{Kind: turnStopped, Text: textStopped}, time.Minute)
 	writeText(unpublishedFile("w1"), "0")
 	h.agents, h.status = `{"agent":"claude","pane_id":"w1:p2"}`, "idle"
 	h.event(t, "w1:p2", "idle")
 	h.agents += `,{"agent":"claude","pane_id":"w1:p1"}`
 	h.event(t, "w1:p1", "idle")
-	h.want(t, shown("w1", "stopped", textStopped), shown("w1", "user", "te espera: Push?"))
+	h.want(t, shown("w1", "stopped", textStopped), shown("w1", "user", "needs you: Push?"))
 	if unpublished("w1") {
 		t.Error("the mark goes once every agent shows")
 	}
@@ -503,7 +503,7 @@ func TestQuestionAfterALongTurn(t *testing.T) {
 	if h.during != nil {
 		hooks()
 	}
-	if got := readTurn("w1:p1").Text; got != "te espera: Which database?" {
+	if got := readTurn("w1:p1").Text; got != "needs you: Which database?" {
 		t.Errorf("the question is lost: %q", got)
 	}
 }
@@ -511,10 +511,10 @@ func TestQuestionAfterALongTurn(t *testing.T) {
 func TestRunStatus(t *testing.T) {
 	const pane = "w1:p1"
 	working := turnState{Kind: turnWorking, Text: textWorking, Session: "s1"}
-	dialog := turnState{Kind: turnUser, Text: "te espera: permiso", Session: "s1", Dialog: true}
+	dialog := turnState{Kind: turnUser, Text: "needs you: permission", Session: "s1", Dialog: true}
 	seen := dialog
 	seen.Seen, seen.Blocked = true, true
-	question := turnState{Kind: turnUser, Text: "te espera: Push?", Session: "s1"}
+	question := turnState{Kind: turnUser, Text: "needs you: Push?", Session: "s1"}
 	cases := []struct {
 		name       string
 		from       turnState
@@ -559,7 +559,7 @@ func TestRunStatus(t *testing.T) {
 	setTurn(pane, working, time.Minute)
 	h.during = func() { run1("Stop", `"last_assistant_message":"Push?"`) }
 	h.event(t, pane, "done")
-	h.want(t, shown("w1", "user", "te espera: Push?"))
+	h.want(t, shown("w1", "user", "needs you: Push?"))
 	h.event(t, "w1:p9", "working") // a pane with no hooks
 	h.want(t)
 }
@@ -575,7 +575,7 @@ func TestRefreshStops(t *testing.T) {
 	fill := func() {
 		agentPanes, agentsReadAt = map[string]string{"w1:p2": "idle"}, time.Now()
 		old := time.Now().Add(-time.Minute).UnixNano()
-		writeJSONFile(turnFile("w1:p1"), turnState{Kind: turnUser, Text: "te espera: x", At: old}) // killed
+		writeJSONFile(turnFile("w1:p1"), turnState{Kind: turnUser, Text: "needs you: x", At: old}) // killed
 		writeJSONFile(turnFile("w1:p2"), turnState{Kind: turnWorking, Text: textWorking, At: old}) // interrupted
 		writeJSONFile(turnFile("w9:p1"), turnState{Kind: turnWorking, Text: textWorking, At: old}) // closed space
 		writeText(unpublishedFile("w9"), "1")

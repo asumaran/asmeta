@@ -1,8 +1,8 @@
 package main
 
 // What is still pending in a space whose Claude agent stopped with no
-// question, job or failure: "falta: <first> (+N)" or "paró: sin pendientes
-// conocidos" instead of "paró: sin revisar".
+// question, job or failure: "pending: <first> (+N)" or "stopped: nothing
+// known pending" instead of "stopped: not checked".
 //
 // The hook only queues the stop (pending-queue/<pane id>.json) and starts
 // `asmeta --pending-drain` detached. The drain reads the end of the
@@ -45,8 +45,8 @@ import (
 const pendingDefault = false
 
 const (
-	textNothing  = "paró: sin pendientes conocidos"
-	pendingLead  = "falta: "
+	textNothing  = "stopped: nothing known pending"
+	pendingLead  = "pending: "
 	pendingItems = 8 // items kept of one answer
 	// The bounds of what the model reads, in characters: about 6000 tokens in
 	// all, and one message's share of it.
@@ -771,10 +771,10 @@ func (f pendingFacts) apply(items []pendingItem) []pendingItem {
 	name := "pr#" + strconv.Itoa(f.PR.Number)
 	red := f.PR.open() && f.PR.Checks == "failure"
 	if red {
-		first = append(first, pendingItem{"ci", "arreglar CI en " + name})
+		first = append(first, pendingItem{"ci", "fix CI on " + name})
 	}
 	if f.PR.open() && f.PR.Conflict {
-		first = append(first, pendingItem{"pr", "resolver conflictos en " + name})
+		first = append(first, pendingItem{"pr", "resolve conflicts on " + name})
 	}
 	listed := false
 	for _, i := range items {
@@ -790,11 +790,11 @@ func (f pendingFacts) apply(items []pendingItem) []pendingItem {
 		rest = append(rest, i)
 	}
 	if f.PR.open() && !listed && len(first) == 0 {
-		rest = append(rest, pendingItem{"pr", name + " sigue abierto"})
+		rest = append(rest, pendingItem{"pr", name + " is still open"})
 	}
 	for _, o := range f.Others {
 		if !slices.ContainsFunc(rest, func(i pendingItem) bool { return i.mentions(o.Number) }) {
-			rest = append(rest, pendingItem{"pr", fmt.Sprintf("pr#%d sigue abierto", o.Number)})
+			rest = append(rest, pendingItem{"pr", fmt.Sprintf("pr#%d is still open", o.Number)})
 		}
 	}
 	return append(first, rest...)
