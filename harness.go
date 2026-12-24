@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // lineageDir is where the aswork harness keeps its lineage records, one JSON
@@ -55,18 +56,20 @@ var lineageRecords []lineageRecord
 // the records; nil when herdr could not be read (then no record is dropped).
 // agentSessions is, per workspace, the Claude session id of its most
 // recently active claude agent, and agentPanes the status of every pane herdr
-// sees an agent in, from the same `herdr agent list` call.
+// sees a claude agent in (read at agentsReadAt), from the same `herdr agent list` call.
 // Tests set them and liveAgentsRead before calling harnessFor or sessionFor.
 var (
 	liveAgents     map[string]bool
 	agentSessions  map[string]string
 	agentPanes     map[string]string
+	agentsReadAt   time.Time
 	liveAgentsRead bool
 )
 
 // ensureAgents reads `herdr agent list` once per run.
 func ensureAgents() {
 	if !liveAgentsRead {
+		agentsReadAt = time.Now()
 		liveAgents, agentSessions, agentPanes = loadLiveAgents()
 		liveAgentsRead = true
 	}
@@ -144,7 +147,7 @@ func betterRecord(a, b lineageRecord) bool {
 
 // loadLiveAgents is the set of names of the agents herdr lists right now
 // (unnamed agents add nothing), the session of each workspace's claude agent
-// and the status per pane; all nil when herdr did not answer.
+// and its status per pane; all nil when herdr did not answer.
 func loadLiveAgents() (map[string]bool, map[string]string, map[string]string) {
 	out, err := herdrRun("agent", "list")
 	if err != nil {
@@ -168,7 +171,7 @@ type herdrAgent struct {
 
 // parseAgentList reads an agent list answer: the live names, per workspace
 // the session of its claude agent with the highest state_change_seq, and per
-// pane the status of its agent, whatever session herdr knows of it.
+// pane the status of its claude agent, whatever session herdr knows of it.
 func parseAgentList(out []byte) (names map[string]bool, sessions, panes map[string]string) {
 	var l struct {
 		Result struct {
@@ -186,7 +189,7 @@ func parseAgentList(out []byte) (names map[string]bool, sessions, panes map[stri
 		if a.Name != "" {
 			names[a.Name] = true
 		}
-		if a.PaneID != "" {
+		if a.Agent == "claude" && a.PaneID != "" {
 			panes[a.PaneID] = a.Status
 		}
 		if a.Agent != "claude" || a.WorkspaceID == "" || a.AgentSession.Value == "" {

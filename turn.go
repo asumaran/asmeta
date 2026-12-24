@@ -22,6 +22,12 @@ package main
 // prompt_id per turn; together with turnGrace it tells a late event from a
 // new one (turnState.next). Whatever is not known for sure reads as
 // "paró: sin revisar", never as something more precise.
+//
+// The lock covers only reading and writing a state file, never a herdr call,
+// so a slow server cannot make a hook lose its event. Reports need no lock:
+// each takes its sequence number before it reads the files, so the highest
+// one, which is the one herdr keeps, saw every state written before it. One
+// that fails leaves a mark (unpublished) and the next event tries again.
 
 import (
 	"crypto/sha256"
@@ -31,6 +37,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -44,9 +51,13 @@ const (
 	// turnGrace is how long a state holds against an event that may only be
 	// late: async hooks of one turn arrive within milliseconds of each other.
 	turnGrace = 2 * time.Second
-	// turnHerdrBudget bounds all the herdr calls of one hook together.
-	turnHerdrBudget = 2 * time.Second
-	turnLockWait    = 2 * time.Second
+	// turnUndetected is how long a pane counts although herdr lists no agent
+	// in it: detecting a new one takes a moment.
+	turnUndetected = 10 * time.Second
+	// The bounds of one herdr read and of one report, within a hook.
+	turnReadTimeout   = time.Second
+	turnReportTimeout = 2 * time.Second
+	turnLockWait      = 2 * time.Second
 )
 
 const (
@@ -66,24 +77,27 @@ const (
 // turnUrgency orders the kinds when a workspace has several agents.
 var turnUrgency = map[string]int{turnUser: 5, turnFailed: 4, turnWaiting: 3, turnStopped: 2, turnWorking: 1}
 
-// turnState is the last known state of one pane's agent.
+// turnState is the last known state of one pane's agent. After a SessionEnd
+// it stays for a moment with no Kind, so a late hook of that session does not
+// bring it back.
 type turnState struct {
-	Kind       string `json:"kind"`
-	Text       string `json:"text"`
-	Session    string `json:"session"`
-	Transcript string `json:"transcript_path"`
-	At         int64  `json:"at"` // unix nanoseconds of the event that set it
-	Prompt     string `json:"prompt_id,omitempty"`
-	PrevPrompt string `json:"prev_prompt_id,omitempty"`
+	Kind        string `json:"kind"`
+	Text        string `json:"text"`
+	Session     string `json:"session"`
+	PrevSession string `json:"prev_session,omitempty"`
+	Transcript  string `json:"transcript_path"`
+	At          int64  `json:"at"` // unix nanoseconds of the event that set it
+	Prompt      string `json:"prompt_id,omitempty"`
+	PrevPrompt  string `json:"prev_prompt_id,omitempty"`
 	// Dialog marks a user state raised by an open dialog (a permission, a
 	// question, a plan), not by a message that ends in a question.
 	Dialog     bool   `json:"dialog,omitempty"`
 	DialogTool string `json:"dialog_tool,omitempty"`
 	DialogKey  string `json:"dialog_key,omitempty"` // hash of the tool's input
-	// Blocked says herdr recognized the open dialog, so its next status
-	// change means the dialog was closed.
-	Blocked bool `json:"blocked,omitempty"`
 }
+
+// age is how long before now the state was set.
+func (t turnState) age(now time.Time) time.Duration { return time.Duration(now.UnixNano() - t.At) }
 
 // hookPayload is what asmeta reads of a Claude Code hook's input.
 type hookPayload struct {
@@ -115,41 +129,48 @@ type hookCron struct {
 
 // next is the state after a hook event; false when the event changes nothing.
 func (t turnState) next(p hookPayload, now time.Time) (turnState, bool) {
+	recent := t.At != 0 && t.age(now) < turnGrace
 	if t.Session != p.SessionID {
-		t = turnState{} // left by an earlier session of the pane
+		if p.Event == "SessionEnd" || (recent && t.PrevSession == p.SessionID) {
+			return t, false // about a session the pane already left
+		}
+		t, recent = turnState{PrevSession: t.Session}, false
 	}
-	recent := t.Kind != "" && now.UnixNano()-t.At < int64(turnGrace)
-	if recent && p.PromptID != "" && p.PromptID == t.PrevPrompt {
-		return t, false // a late event of the turn before
+	ends := p.Event == "Stop" || p.Event == "StopFailure" || p.Event == "SessionEnd"
+	if recent {
+		if t.Kind == "" {
+			return t, false // the session has ended
+		}
+		if p.PromptID != "" && p.PromptID == t.PrevPrompt {
+			return t, false // a late event of the turn before
+		}
+		// A turn that is over is only changed by another end or another turn.
+		if t.Kind != turnWorking && !t.Dialog && !ends && p.PromptID == t.Prompt {
+			return t, false
+		}
 	}
 	to := turnState{Kind: turnWorking, Text: textWorking}
 	switch p.Event {
 	case "UserPromptSubmit":
 		// Also what a background task or a cron that wakes the agent fires.
-		if p.PromptID != "" && p.PromptID == t.Prompt && t.Kind != turnWorking {
-			return t, false // its own turn already went further
-		}
 	case "PreToolUse":
 		if p.ToolName == "AskUserQuestion" || p.ToolName == "ExitPlanMode" {
 			to = dialogState(p)
-		} else if t.Kind == turnUser || (t.Kind != turnWorking && recent) {
+		} else if t.Dialog {
 			return t, false
 		}
 	case "PostToolUse", "PostToolUseFailure":
-		if t.Dialog {
-			if !t.closedBy(p) {
-				return t, false // a parallel tool; the dialog is still open
-			}
-		} else if t.Kind != turnWorking && recent {
-			return t, false
+		if t.Dialog && !t.closedBy(p) {
+			return t, false // a parallel tool; the dialog is still open
 		}
 	case "PermissionRequest":
 		to = dialogState(p)
 	case "Notification":
 		switch {
 		case p.NotificationType == "permission_prompt" && t.Kind != turnUser:
+			// The only word of a subagent's permission. Its message is generic.
 			to = turnState{Kind: turnUser, Text: "te espera: permiso", Dialog: true}
-		case p.NotificationType == "idle_prompt" && t.Kind == turnWorking:
+		case p.NotificationType == "idle_prompt" && (t.Kind == turnWorking || t.Dialog):
 			to = turnState{Kind: turnStopped, Text: textStopped}
 		default:
 			return t, false
@@ -158,10 +179,15 @@ func (t turnState) next(p hookPayload, now time.Time) (turnState, bool) {
 		to = stopState(p)
 	case "StopFailure":
 		to = turnState{Kind: turnFailed, Text: textFailed}
+	case "SessionEnd":
+		if t.Kind == "" {
+			return t, false
+		}
+		to = turnState{}
 	default:
 		return t, false
 	}
-	to.Session, to.Transcript, to.At = p.SessionID, p.Transcript, now.UnixNano()
+	to.Session, to.PrevSession, to.Transcript, to.At = p.SessionID, t.PrevSession, p.Transcript, now.UnixNano()
 	to.Prompt, to.PrevPrompt = t.Prompt, t.PrevPrompt
 	if p.PromptID != "" && p.PromptID != t.Prompt {
 		to.Prompt, to.PrevPrompt = p.PromptID, t.Prompt
@@ -176,30 +202,19 @@ func (t turnState) next(p hookPayload, now time.Time) (turnState, bool) {
 // withStatus is the state after herdr reports the pane's agent status, for
 // what no hook tells: an approved permission (working again) and an
 // interrupted turn or a dismissed dialog (idle or done). herdr reads the
-// screen, so its word counts only for those two.
+// screen, so its word counts only for those two, and only against a state
+// that has settled (runStatus, refreshStops).
 func (t turnState) withStatus(status string, now time.Time) (turnState, bool) {
-	settled := now.UnixNano()-t.At >= int64(turnGrace)
-	switch status {
-	case "blocked":
-		if !t.Dialog || t.Blocked {
-			return t, false
-		}
-		t.Blocked = true
-		return t, true
-	case "working":
-		if !t.Dialog || !(t.Blocked || settled) {
-			return t, false
-		}
+	resting := status == "idle" || status == "done" // they differ in whether the user looked
+	switch {
+	case status == "working" && t.Dialog:
 		t.Kind, t.Text = turnWorking, textWorking
-	case "idle", "done":
-		if !(t.Kind == turnWorking && settled) && !(t.Dialog && t.Blocked) {
-			return t, false
-		}
+	case resting && (t.Kind == turnWorking || t.Dialog):
 		t.Kind, t.Text = turnStopped, textStopped
 	default:
 		return t, false
 	}
-	t.At, t.Dialog, t.DialogTool, t.DialogKey, t.Blocked = now.UnixNano(), false, "", "", false
+	t.At, t.Dialog, t.DialogTool, t.DialogKey = now.UnixNano(), false, "", ""
 	return t, true
 }
 
@@ -273,15 +288,63 @@ func stopState(p hookPayload) turnState {
 	return turnState{Kind: turnStopped, Text: textStopped}
 }
 
-// reServer matches a shell that is a server, a tunnel or a watcher: it never
-// ends, so it will not wake the agent.
-var reServer = regexp.MustCompile(`(?:^|[\s:;&|("'-])(?:dev|serve|start|watch)(?:$|[\s:;&|)"'])|http\.server|compose\s+(?:\S+\s+)*up\b|port-forward|tail\s+(?:\S+\s+)*-[fF]`)
-
-// reCIWatch matches the gh commands that watch a CI run: they do end.
-var reCIWatch = regexp.MustCompile(`\bgh\s+(?:run\s+watch|pr\s+checks)\b`)
-
+// neverEnds says whether a background shell is a server, a tunnel or a
+// watcher: it will not wake the agent. One such command in the line is enough.
 func neverEnds(command string) bool {
-	return reServer.MatchString(command) && !reCIWatch.MatchString(command)
+	for _, c := range reCommandSep.Split(command, -1) {
+		if serverCommand(strings.Fields(c)) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	reCommandSep = regexp.MustCompile(`[;|&\n]+`)
+	reEnvVar     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+)
+
+// scriptRunners run a project's own scripts, where dev, start and watch are
+// servers. After any other command those words are arguments.
+var scriptRunners = map[string]bool{"npm": true, "pnpm": true, "yarn": true, "bun": true, "npx": true, "bunx": true,
+	"deno": true, "turbo": true, "nx": true, "next": true, "nuxt": true, "vite": true, "astro": true, "remix": true,
+	"wrangler": true, "make": true, "just": true, "task": true, "cargo": true, "webpack": true}
+
+func serverCommand(words []string) bool {
+	for len(words) > 0 && reEnvVar.MatchString(words[0]) {
+		words = words[1:]
+	}
+	if len(words) == 0 {
+		return false
+	}
+	name, args := filepath.Base(words[0]), words[1:]
+	has := func(wanted ...string) bool {
+		return slices.ContainsFunc(args, func(a string) bool { return slices.Contains(wanted, a) })
+	}
+	switch name {
+	case "echo", "printf", "git", "gh":
+		return false // gh run watch and gh pr checks --watch end with the run
+	case "watch", "serve":
+		return true
+	case "tail":
+		return has("-f", "-F", "--follow")
+	}
+	if has("--watch", "port-forward", "http.server") {
+		return true
+	}
+	if has("up") && (has("compose") || name == "docker-compose") {
+		return !has("-d", "--detach")
+	}
+	for i, a := range args {
+		if i > 0 && strings.HasPrefix(args[i-1], "-") && args[i-1] != "--" {
+			continue // the value of an option, as in kubectl -n dev
+		}
+		script, _, _ := strings.Cut(a, ":") // dev:web
+		if script == "serve" || (scriptRunners[name] && (script == "dev" || script == "start" || script == "watch")) {
+			return true
+		}
+	}
+	return false
 }
 
 // closingQuestion is the question a message ends with, "" when its last line
@@ -309,9 +372,12 @@ func closingQuestion(msg string) string {
 		return "" // an unclosed backtick: that "?" is code
 	}
 	last = oneLine(strings.NewReplacer("**", "", "__", "", "`", "").Replace(last))
-	last = strings.TrimLeft(last, "#>-*• ")
+	last = strings.TrimLeft(last, "#-*• ")
 	fields := strings.Fields(last)
-	if strings.Contains(fields[len(fields)-1], "://") {
+	if strings.HasPrefix(last, ">") {
+		return "" // a quote is not the agent asking
+	}
+	if end := fields[len(fields)-1]; strings.Contains(end, "://") || strings.HasPrefix(end, "www.") {
 		return ""
 	}
 	// Only the question, without the sentences before it.
@@ -383,14 +449,49 @@ func readTurn(pane string) turnState {
 	return t
 }
 
-// turnOld says whether a pane's state may be dropped when herdr does not list
-// its agent: herdr takes a moment to detect a new one.
-func turnOld(pane string) bool {
-	return time.Now().UnixNano()-readTurn(pane).At > int64(10*time.Second)
+// turnChange is what to do with a pane's state file.
+type turnChange int
+
+const (
+	turnKeep turnChange = iota
+	turnSave
+	turnDrop
+)
+
+// updateTurn applies change to a pane's state under its workspace's lock and
+// says whether the file changed.
+func updateTurn(pane string, change func(turnState) (turnState, turnChange)) bool {
+	unlock, ok := lockTurns(paneWorkspace(pane))
+	if !ok {
+		return false
+	}
+	defer unlock()
+	t, what := change(readTurn(pane))
+	switch what {
+	case turnSave:
+		writeJSONFile(turnFile(pane), t)
+		if readTurn(pane) != t {
+			logf("could not write the turn state of %s", pane)
+		}
+	case turnDrop:
+		if err := os.Remove(turnFile(pane)); err != nil {
+			logf("could not remove the turn state of %s: %v", pane, err)
+		}
+	}
+	return what != turnKeep
+}
+
+// saveIf turns the answer of next and withStatus into an update.
+func saveIf(t turnState, changed bool) (turnState, turnChange) {
+	if changed {
+		return t, turnSave
+	}
+	return t, turnKeep
 }
 
 // lockTurns takes the workspace's lock, waiting at most turnLockWait. The
-// kernel releases it if the process dies.
+// kernel releases it if the process dies. The lock file is never removed: a
+// new one would not exclude whoever holds the old one.
 func lockTurns(ws string) (unlock func(), ok bool) {
 	os.MkdirAll(turnsDir(), 0o755)
 	f, err := os.OpenFile(filepath.Join(turnsDir(), ws+".lock"), os.O_CREATE|os.O_RDWR, 0o644)
@@ -398,7 +499,7 @@ func lockTurns(ws string) (unlock func(), ok bool) {
 		logf("turn lock: %v", err)
 		return nil, false
 	}
-	for deadline := time.Now().Add(turnLockWait); ; time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(turnLockWait); ; time.Sleep(time.Millisecond) {
 		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
 			return func() { f.Close() }, true
 		}
@@ -412,10 +513,17 @@ func lockTurns(ws string) (unlock func(), ok bool) {
 
 // ---- publishing ----
 
-// turnHerdr runs herdr within what is left of a hook's budget. Tests
-// replace it.
-var turnHerdr = func(deadline time.Time, args ...string) ([]byte, error) {
-	return herdrExec(max(time.Until(deadline), time.Millisecond), args...)
+// turnHerdr runs herdr for a turn entry. Tests replace it.
+var turnHerdr = herdrExec
+
+// unpublishedFile marks a workspace whose $stop does not say what its files
+// do: a report failed (it holds its sequence number), or an agent was still to
+// be detected on startup.
+func unpublishedFile(ws string) string { return filepath.Join(turnsDir(), ws+".unpublished") }
+
+func unpublished(ws string) bool {
+	_, err := os.Stat(unpublishedFile(ws))
+	return err == nil
 }
 
 // mostUrgent is the state a workspace shows; false when it has none.
@@ -430,95 +538,94 @@ func mostUrgent(states []turnState) (turnState, bool) {
 	return best, best.Kind != ""
 }
 
-// publishStop reports a workspace's $stop, or clears it when no agent is
-// left. Call it with the workspace's lock held: the sequence number is the
-// clock, so herdr drops a report that lost a race.
-func publishStop(ws string, states []turnState, deadline time.Time) {
-	args := []string{"workspace", "report-metadata", ws, "--source", turnSource,
-		"--seq", strconv.FormatInt(time.Now().UnixNano(), 10)}
+// publishStop reports a workspace's $stop from its files, or clears it when
+// no agent is left. self is the pane an event came from, "" for none: it is
+// alive, the others count only while herdr lists a Claude in them. hidden says
+// that one did not count.
+func publishStop(ws, self string) (hidden bool) {
+	seq := time.Now().UnixNano() // before reading: see the file comment
+	var states []turnState
+	var live map[string]string
+	asked := false
+	for _, pane := range turnPanes(ws) {
+		t := readTurn(pane)
+		if t.Kind == "" {
+			continue
+		}
+		if pane != self {
+			if !asked {
+				asked = true
+				out, err := turnHerdr(turnReadTimeout, "agent", "list")
+				if err != nil {
+					logf("agent list: %v", err)
+				} else {
+					_, _, live = parseAgentList(out)
+				}
+			}
+			if _, ok := live[pane]; !ok && live != nil && t.age(time.Now()) > turnUndetected {
+				hidden = true
+				continue
+			}
+		}
+		states = append(states, t)
+	}
+	args := []string{"workspace", "report-metadata", ws, "--source", turnSource, "--seq", strconv.FormatInt(seq, 10)}
 	if t, ok := mostUrgent(states); ok {
 		args = append(args, "--token", "stop="+t.Text, "--token", "stop_kind="+t.Kind)
 	} else {
 		args = append(args, "--clear-token", "stop", "--clear-token", "stop_kind")
 	}
-	if _, err := turnHerdr(deadline, args...); err != nil {
+	_, err := turnHerdr(turnReportTimeout, args...)
+	if err != nil {
 		logf("stop report failed for %s: %v", ws, err)
+		writeText(unpublishedFile(ws), strconv.FormatInt(seq, 10))
+	} else if failed, _ := strconv.ParseInt(readText(unpublishedFile(ws)), 10, 64); failed <= seq {
+		os.Remove(unpublishedFile(ws)) // usually there is none
 	}
-}
-
-// publishAfterEvent publishes the workspace of the pane an event came from.
-// The other panes count only while herdr still lists an agent in them; a
-// pane alone in its workspace needs no such check.
-func publishAfterEvent(pane string) {
-	deadline := time.Now().Add(turnHerdrBudget)
-	ws := paneWorkspace(pane)
-	panes := turnPanes(ws)
-	var live map[string]string
-	for _, p := range panes {
-		if p == pane {
-			continue
-		}
-		if out, err := turnHerdr(deadline, "agent", "list"); err == nil {
-			_, _, live = parseAgentList(out)
-		}
-		break
-	}
-	var states []turnState
-	for _, p := range panes {
-		if _, ok := live[p]; ok || live == nil || p == pane {
-			states = append(states, readTurn(p))
-		}
-	}
-	publishStop(ws, states, deadline)
+	return hidden
 }
 
 // refreshStops brings $stop of the workspaces in line with the agents herdr
 // lists now: a pane that was closed, or whose Claude was killed, fires no
 // SessionEnd. On startup agents may still be coming back, so there the files
-// of a workspace that exists are kept, only not shown.
+// of a workspace that exists are kept, only not shown until herdr detects
+// the agent. A state newer than herdr's list is left alone.
 func refreshStops(list wsList, ids []string, startup bool) {
 	ensureAgents()
-	exists := map[string]bool{}
+	exists, wanted, found := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, w := range list.Result.Workspaces {
 		exists[w.ID] = true
 	}
+	for _, id := range ids {
+		wanted[id] = exists[id]
+	}
 	for _, pane := range turnPanes("") {
-		if ws := paneWorkspace(pane); !exists[ws] && turnOld(pane) {
-			os.Remove(turnFile(pane))
-			os.Remove(filepath.Join(turnsDir(), ws+".lock"))
+		ws := paneWorkspace(pane)
+		if exists[ws] && !wanted[ws] {
+			continue
 		}
+		found[ws] = true
+		status, live := agentPanes[pane]
+		updateTurn(pane, func(t turnState) (turnState, turnChange) {
+			settled := t.age(agentsReadAt)
+			switch {
+			case !exists[ws] || (agentPanes != nil && !live && !startup):
+				if settled > turnUndetected {
+					return t, turnDrop
+				}
+			case live && settled >= turnGrace:
+				return saveIf(t.withStatus(status, time.Now()))
+			}
+			return t, turnKeep
+		})
 	}
 	for _, id := range ids {
-		if !exists[id] {
-			continue
-		}
-		unlock, ok := lockTurns(id)
-		if !ok {
-			continue
-		}
-		var states []turnState
-		for _, pane := range turnPanes(id) {
-			t := readTurn(pane)
-			now := time.Now()
-			if agentPanes != nil {
-				status, live := agentPanes[pane]
-				if !live {
-					if !startup && turnOld(pane) {
-						os.Remove(turnFile(pane))
-					}
-					continue
-				}
-				if status != "working" || t.Blocked {
-					if s, changed := t.withStatus(status, now); changed {
-						t = s
-						writeJSONFile(turnFile(pane), t)
-					}
-				}
+		if wanted[id] && (found[id] || unpublished(id)) {
+			if publishStop(id, "") && startup {
+				// herdr's status event for that pane shows it again.
+				writeText(unpublishedFile(id), "0")
 			}
-			states = append(states, t)
 		}
-		publishStop(id, states, time.Now().Add(turnHerdrBudget))
-		unlock()
 	}
 }
 
@@ -545,34 +652,69 @@ func runHook(stdin io.Reader) int {
 	if p.AgentID != "" || p.SessionID == "" || !rePane.MatchString(pane) {
 		return 0
 	}
-	// The common case, a tool of an agent already working, takes no lock.
-	if p.Event != "SessionEnd" {
-		if _, changed := readTurn(pane).next(p, now); !changed {
-			return 0
-		}
-	}
-	unlock, ok := lockTurns(paneWorkspace(pane))
-	if !ok {
+	// The common case, a tool of an agent already working, reads one file.
+	if _, changed := readTurn(pane).next(p, now); !changed && !unpublished(paneWorkspace(pane)) {
 		return 0
 	}
-	defer unlock()
-	t := readTurn(pane)
-	if p.Event == "SessionEnd" {
-		if t.Session != p.SessionID {
-			return 0 // another session already took the pane
-		}
-		os.Remove(turnFile(pane))
-		publishAfterEvent(pane)
-		return 0
-	}
-	if t, changed := t.next(p, now); changed {
-		writeJSONFile(turnFile(pane), t)
-		publishAfterEvent(pane)
+	pane = followPane(pane)
+	changed := updateTurn(pane, func(t turnState) (turnState, turnChange) { return saveIf(t.next(p, now)) })
+	if ws := paneWorkspace(pane); changed || unpublished(ws) {
+		publishStop(ws, pane)
 	}
 	return 0
 }
 
-// runStatus handles herdr's pane.agent_status_changed event.
+// followPane is the pane's id now. HERDR_PANE_ID is the one it had when its
+// shell started; a pane moved to another workspace gets a new id, and herdr
+// still answers to the old one. The state left under the old id moves along.
+func followPane(pane string) string {
+	now, _, ok := paneNow(pane)
+	if !ok || now == pane || !rePane.MatchString(now) {
+		return pane
+	}
+	var old turnState
+	moved := updateTurn(pane, func(t turnState) (turnState, turnChange) {
+		if old = t; t.At == 0 {
+			return t, turnKeep
+		}
+		return t, turnDrop
+	})
+	if moved {
+		updateTurn(now, func(t turnState) (turnState, turnChange) { return saveIf(old, t.At < old.At) })
+		publishStop(paneWorkspace(pane), "")
+	}
+	return now
+}
+
+// paneNow asks herdr for a pane's current id and agent status.
+func paneNow(pane string) (id, status string, ok bool) {
+	var r struct {
+		Result struct {
+			Pane struct {
+				ID     string `json:"pane_id"`
+				Status string `json:"agent_status"`
+			} `json:"pane"`
+		} `json:"result"`
+	}
+	out, err := turnHerdr(turnReadTimeout, "pane", "get", pane)
+	if err == nil {
+		err = json.Unmarshal(out, &r)
+	}
+	if err != nil {
+		logf("pane get %s: %v", pane, err)
+		return "", "", false
+	}
+	return r.Result.Pane.ID, r.Result.Pane.Status, true
+}
+
+// turnSleep waits for a state to settle. Tests replace it.
+var turnSleep = time.Sleep
+
+// runStatus handles herdr's pane.agent_status_changed event. The event may be
+// about something older than the state, or come before a hook of the same
+// moment has written its own, and it does not repeat. So it is never dropped
+// for being early: it waits until the state is turnGrace old and then asks
+// herdr what the status is by now.
 func runStatus() int {
 	var e struct {
 		Data struct {
@@ -580,50 +722,38 @@ func runStatus() int {
 			Status string `json:"agent_status"`
 		} `json:"data"`
 	}
-	if json.Unmarshal([]byte(os.Getenv("HERDR_PLUGIN_EVENT_JSON")), &e) != nil || !rePane.MatchString(e.Data.PaneID) {
+	if err := json.Unmarshal([]byte(os.Getenv("HERDR_PLUGIN_EVENT_JSON")), &e); err != nil {
+		logf("status event: %v", err)
 		return 0
 	}
-	pane := e.Data.PaneID
-	if _, changed := readTurn(pane).withStatus(e.Data.Status, time.Now()); !changed {
+	pane, status := e.Data.PaneID, e.Data.Status
+	if !rePane.MatchString(pane) {
 		return 0
 	}
-	unlock, ok := lockTurns(paneWorkspace(pane))
-	if !ok {
-		return 0
+	changed := false
+	for try := 0; try < 3 && !changed; try++ {
+		t := readTurn(pane)
+		if _, affected := t.withStatus(status, time.Now()); !affected {
+			break
+		}
+		if left := turnGrace - t.age(time.Now()); left > 0 {
+			turnSleep(left)
+			continue
+		}
+		_, now, ok := paneNow(pane)
+		if !ok {
+			break
+		}
+		status = now
+		changed = updateTurn(pane, func(cur turnState) (turnState, turnChange) {
+			if cur.At != t.At {
+				return cur, turnKeep // a hook said something newer
+			}
+			return saveIf(cur.withStatus(now, time.Now()))
+		})
 	}
-	defer unlock()
-	t := readTurn(pane)
-	next, changed := t.withStatus(e.Data.Status, time.Now())
-	if !changed {
-		return 0
-	}
-	if next.Kind != t.Kind && !statusStillIs(pane, e.Data.Status) {
-		return 0 // the event is old news
-	}
-	writeJSONFile(turnFile(pane), next)
-	if next.Kind != t.Kind {
-		publishAfterEvent(pane)
+	if ws := paneWorkspace(pane); changed || (readTurn(pane).Kind != "" && unpublished(ws)) {
+		publishStop(ws, "")
 	}
 	return 0
-}
-
-// statusStillIs says whether herdr still reports the status an event carried
-// (idle and done are one: they differ only in whether the user looked).
-func statusStillIs(pane, status string) bool {
-	out, err := turnHerdr(time.Now().Add(turnHerdrBudget), "pane", "get", pane)
-	if err != nil {
-		return false
-	}
-	var r struct {
-		Result struct {
-			Pane struct {
-				Status string `json:"agent_status"`
-			} `json:"pane"`
-		} `json:"result"`
-	}
-	if json.Unmarshal(out, &r) != nil {
-		return false
-	}
-	resting := func(s string) bool { return s == "idle" || s == "done" }
-	return r.Result.Pane.Status == status || (resting(status) && resting(r.Result.Pane.Status))
 }
