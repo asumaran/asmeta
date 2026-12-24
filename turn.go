@@ -600,6 +600,9 @@ func mostUrgent(states []turnState) (turnState, bool) {
 	var best turnState
 	for _, t := range states {
 		u, b := turnUrgency[t.Kind], turnUrgency[best.Kind]
+		if u == b {
+			u, b = stopRank(t.Text), stopRank(best.Text)
+		}
 		if u > b || (u == b && t.At > best.At) {
 			best = t
 		}
@@ -635,6 +638,9 @@ func publishStop(ws, self string) (hidden bool) {
 				hidden = true
 				continue
 			}
+		}
+		if t.Kind == turnStopped {
+			t.Text = stoppedText(ws, t) // the state file keeps its own
 		}
 		states = append(states, t)
 	}
@@ -763,6 +769,9 @@ func handleHook(pane string, p hookPayload, now time.Time) {
 	}
 	if t := readTurn(known); t.At != 0 {
 		if _, changed := t.next(p, now); !changed && !unpublished(paneWorkspace(known)) {
+			if p.Event == "Stop" {
+				queuePending(known, p) // a Stop hook made the agent go on: same state, more said
+			}
 			return
 		}
 	}
@@ -770,6 +779,9 @@ func handleHook(pane string, p hookPayload, now time.Time) {
 	changed := updateTurn(known, func(t turnState) (turnState, turnChange) { return saveIf(t.next(p, now)) })
 	if ws := paneWorkspace(known); changed || unpublished(ws) {
 		publishStop(ws, known)
+	}
+	if changed || p.Event == "Stop" {
+		queuePending(known, p)
 	}
 }
 

@@ -63,6 +63,13 @@ from the bash prompt and keys (`promptVersion` 2).
   (`--status`, herdr's `pane.agent_status_changed`), the mapping
   (`turnState.next`, `turnState.withStatus`), `refreshStops` (every regular
   run, before any network work).
+- `pending.go`: what is left to do in a stopped space (`falta: <first> (+N)`,
+  `paró: sin pendientes conocidos`), off by default (`pendingDefault`):
+  `queuePending` (the hook's side), `runPendingDrain` (`--pending-drain`,
+  detached), `pendingPrompt` and `parsePending` (the model's list),
+  `pendingFacts` (what the PR and ticket caches prove), `stoppedText`.
+- `pendingeval.go`: `--pending-eval [sessions [skip]]`, the measure that
+  decides `pendingDefault`: past sessions where the user asked what was left.
 - `ai.go`: the descriptor: `planAI` (cache key and prompt), `taggedDescriptor`
   and `cleanDescriptor` (the answer), `generate` (`claude -p`, Haiku, one
   retry), the queue (`queue/`) and its lock (`ai.flock`, a kernel `flock`,
@@ -102,7 +109,9 @@ throttle), `published/<workspace id>.json` (last published token set, replayed
 on startup before any network work), `ticketprs/<head>_<KEY>` (last ticket PR search), `renamed/<workspace id>` (the label
 asmeta gave a space it controls, given back when it stops controlling it),
 `turns/<pane id>.json` and `turns/<workspace id>.lock` (the last turn state of
-each pane's agent), `ai.flock`, `prs.json` and `prs.lock` (the shared PR cache), `urls/` (Jira
+each pane's agent), `pending-queue/<pane id>.json`, `pending/<session id>.json`,
+`pending-facts/<workspace id>.json` and `pending.flock` (the pending list),
+`ai.flock`, `prs.json` and `prs.lock` (the shared PR cache), `urls/` (Jira
 browse URL per ticket), `linear/<KEY>.json` (a Linear ticket: title, url,
 state, state type, parent, PR URLs; `found: false` for a key Linear does not
 know). The layout is the bash plugin's; do not rename files
@@ -192,7 +201,7 @@ without a migration, or every descriptor is generated again.
 - The identity (`identity/<id>`) includes the Claude session id, so a
   `/clear` shows on the next focus despite the throttle.
 - `$stop` has its own source (`asmeta-turn`), is never in `published/` and
-  calls no model: whatever is not certain reads as `paró: sin revisar`. The
+  waits for no model: whatever is not certain reads as `paró: sin revisar`. The
   hooks themselves are installed by the user's dotfiles, async, for Stop,
   StopFailure, UserPromptSubmit, Notification, PermissionRequest, SessionEnd,
   PreToolUse, PostToolUse and PostToolUseFailure.
@@ -218,6 +227,24 @@ without a migration, or every descriptor is generated again.
   `--seq`, taken before the files are read; a failed one leaves
   `turns/<workspace id>.unpublished` and the next event reports again. On
   startup the same mark (`0`) stays until no pane of the space is hidden.
+- The pending list is off: `--pending-eval` gave 44% of first-item hits on
+  2026-12-24 and the bar is 80% with no false "nothing pending".
+  `~/.config/asmeta/pending` (`on` or `off`; `ASMETA_PENDING_FILE` points
+  elsewhere) overrides `pendingDefault`. Changing the prompt means running the
+  evaluation again, and tuning only on sessions outside its sample (`skip`).
+- A list counts only for the stop it was made for (`pendingList.At` is the
+  `turnState.At` of that stop); without one, or when the model gave no
+  `<pending>` tag, `$stop` stays `paró: sin revisar`. Among stopped panes of a
+  space, one with something left wins, and one nobody knows about beats "no
+  known pending items" (`stopRank`).
+- The list is worded at every publish from `pending/` and `pending-facts/`, so
+  a PR that merges or fails later rewords it with no model call. An open PR is
+  always something left.
+- A transcript is read only by the account it belongs to: the drain runs the
+  model with the session's `CLAUDE_CONFIG_DIR`, passes on no credential of its
+  own environment (`accountEnv`) and refuses a transcript outside that
+  directory (`ownTranscript`). It asks GitHub for every workspace, not one,
+  because `LastQueryStartedAt` makes waiting refreshes count on that.
 - `HERDR_PANE_ID` keeps the id a pane started with; after a move to another
   workspace `pane get` answers it with the new one (`followPane`), kept in
   `turns/<old pane id>.moved` so the next hooks need not ask.

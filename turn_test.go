@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -263,6 +264,7 @@ func fakeTurns(t *testing.T) *fakeHerdr {
 	t.Setenv("HERDR_ENV", "1")
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
 	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+	t.Setenv("ASMETA_PENDING_FILE", filepath.Join(dir, "none")) // not the user's
 	h := &fakeHerdr{pane: "w1:p1"}
 	oldDir, oldHerdr, oldSleep, oldNow := stateDir, turnHerdr, turnSleep, turnNow
 	stateDir = dir

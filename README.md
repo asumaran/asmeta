@@ -88,6 +88,15 @@ hook in Claude Code's `settings.json`, for `UserPromptSubmit`, `PreToolUse`,
 `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `Notification`, `Stop`,
 `StopFailure` and `SessionEnd`; without the hooks both tokens stay empty.
 
+With `on` in `~/.config/asmeta/pending`, `paró: sin revisar` becomes
+`falta: <first> (+N)` or `paró: sin pendientes conocidos` a few seconds after
+the stop: Claude Haiku reads the end of the session, with that session's own
+account, and lists what is left; the pull request and the ticket correct it (a
+merged PR drops its items, a failed CI comes first). It is off by default
+because the list is not good enough yet: `asmeta --pending-eval` compares it
+with what the agent really answered in past sessions that asked "¿qué falta
+hacer aquí?", and the first item was right in 44% of 50.
+
 To show the tokens, reference them in the sidebar rows of
 `~/.config/herdr/config.toml`: `$title`, `$desc`, `$ticket`, `$ticket_state` and `$ticket_state_name` (the state of the ticket in Linear or Jira: its code, `prog`, and its name, `In Progress`), `$ticket_state_linear` and `$ticket_state_jira` (that name again, set only for a ticket of that tracker: herdr caps the color rules of one token at 16, so each tracker gets its own), `$ticket_priority` (its Linear or Jira priority, `High`; empty for none), `$sep` (a rule on linked worktrees only, for a closing row; `ASMETA_SEPARATOR` replaces or, empty, removes it), `$pr_num`, `$pr_status` and `$pr_checks` (`$pr` in parts: `pr#12`, `draft` or `open`, `conflicts, ci failed`), `$ticket_url`
 (the Linear issue or the Jira browse URL), `$parent`, `$pr` (the whole

@@ -228,9 +228,15 @@ func taggedDescriptor(answer string) (string, bool) {
 var askModel = func(prompt string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), aiTimeout)
 	defer cancel()
+	return runModel(ctx, os.Environ(), prompt)
+}
+
+// runModel is one `claude -p` in the environment env. Hooks stay off: the
+// child inherits HERDR_PANE_ID and would pass for the pane's agent.
+func runModel(ctx context.Context, env []string, prompt string) string {
 	cmd := exec.CommandContext(ctx, claudeBin, "-p", "--safe-mode", "--model", aiModel, "--tools", "",
 		"--no-session-persistence", "--settings", `{"disableAllHooks":true}`)
-	cmd.Env = append(os.Environ(), "MOSHI_SOCKET_PATH=/dev/null/moshi.sock")
+	cmd.Env = append(env, "MOSHI_SOCKET_PATH=/dev/null/moshi.sock")
 	cmd.Stdin = strings.NewReader(prompt + "\n")
 	out, _ := cmd.Output()
 	return string(out)

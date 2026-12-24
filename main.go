@@ -8,6 +8,8 @@
 //	--prs                  refresh the shared PR cache now and publish what changed
 //	--hook                 a Claude Code hook: its JSON on stdin (turn.go)
 //	--status               herdr's pane.agent_status_changed event (turn.go)
+//	--pending-drain        answer the queued stops (pending.go); the hook starts it
+//	--pending-eval [n [skip]]  measure the pending list on past sessions (pendingeval.go)
 //
 // Tokens: $gone ("deleted" on a space whose linked worktree was removed; the
 // rest of its row is kept, gone.go), $title (row 1: the descriptor on a linked worktree, the task
@@ -802,6 +804,30 @@ func loadSecrets() {
 	}
 }
 
+// loadSettings sets what a run that may reach the network needs.
+func loadSettings() {
+	stateDir = stateDirFor("asmeta")
+	focusThrottle = envInt("ASMETA_FOCUS_THROTTLE_SECONDS", 120)
+	jiraTTL = envInt("ASMETA_SUMMARY_TTL_SECONDS", 21600)
+	linearTTL = envInt("ASMETA_LINEAR_TTL_SECONDS", 600)
+	jiraStateTTL = envInt("ASMETA_JIRA_STATE_TTL_SECONDS", 600)
+	claudeBin = findClaude()
+}
+
+// findClaude is the claude binary the model calls run.
+func findClaude() string {
+	if bin := os.Getenv("ASMETA_CLAUDE_BIN"); bin != "" {
+		return bin
+	}
+	if p, err := exec.LookPath("claude"); err == nil {
+		return p
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(home, ".local", "bin", "claude")
+	}
+	return ""
+}
+
 func main() {
 	os.Exit(run(os.Args[1:]))
 }
@@ -816,6 +842,14 @@ func run(argv []string) int {
 			return runHook(os.Stdin)
 		}
 		return runStatus()
+	}
+	if len(argv) == 1 && argv[0] == "--pending-drain" {
+		loadSettings()
+		return runPendingDrain()
+	}
+	if len(argv) > 0 && argv[0] == "--pending-eval" {
+		claudeBin = findClaude()
+		return runPendingEval(argv[1:], os.Stdout)
 	}
 	all, force, regen, prsOnly := false, false, false, false
 	var ids []string
@@ -843,19 +877,7 @@ func run(argv []string) int {
 	if event == "startup" {
 		all = true
 	}
-	stateDir = stateDirFor("asmeta")
-	focusThrottle = envInt("ASMETA_FOCUS_THROTTLE_SECONDS", 120)
-	jiraTTL = envInt("ASMETA_SUMMARY_TTL_SECONDS", 21600)
-	linearTTL = envInt("ASMETA_LINEAR_TTL_SECONDS", 600)
-	jiraStateTTL = envInt("ASMETA_JIRA_STATE_TTL_SECONDS", 600)
-	claudeBin = os.Getenv("ASMETA_CLAUDE_BIN")
-	if claudeBin == "" {
-		if p, err := exec.LookPath("claude"); err == nil {
-			claudeBin = p
-		} else if home, err := os.UserHomeDir(); err == nil {
-			claudeBin = filepath.Join(home, ".local", "bin", "claude")
-		}
-	}
+	loadSettings()
 	os.MkdirAll(stateDir, 0o755)
 	loadSecrets()
 	defer releaseLock()
@@ -939,6 +961,7 @@ func run(argv []string) int {
 			os.Remove(aiCache(p.key) + ".fail")
 		}
 		publish(w, p)
+		republishPending(w, prs)
 		if p.key != "" && !aiCached(p.key) && !aiCooling(p.key) {
 			enqueue(id)
 		}
