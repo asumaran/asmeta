@@ -10,7 +10,8 @@ package main
 //	                 names the pane)
 //	asmeta --status  herdr's pane.agent_status_changed event. Claude Code
 //	                 fires no hook when the user approves a permission or
-//	                 interrupts a turn; herdr sees both on the screen.
+//	                 interrupts a turn, nor for some of its dialogs;
+//	                 herdr sees all of them on the screen.
 //
 // Each pane keeps its last state in turns/<pane id>.json. The workspace shows
 // the most urgent of its panes as $stop (the text) and $stop_kind, reported
@@ -58,6 +59,8 @@ const (
 	turnReadTimeout   = time.Second
 	turnReportTimeout = 2 * time.Second
 	turnLockWait      = 2 * time.Second
+	// turnRetry is the pause after a herdr read that failed.
+	turnRetry = 250 * time.Millisecond
 )
 
 const (
@@ -72,6 +75,7 @@ const (
 	textWorking = "trabajando"
 	textFailed  = "se cortó"
 	textStopped = "paró: sin revisar"
+	textBlocked = "te espera: revisar el pane"
 )
 
 // turnUrgency orders the kinds when a workspace has several agents.
@@ -94,6 +98,14 @@ type turnState struct {
 	Dialog     bool   `json:"dialog,omitempty"`
 	DialogTool string `json:"dialog_tool,omitempty"`
 	DialogKey  string `json:"dialog_key,omitempty"` // hash of the tool's input
+	// Blocked is whether herdr last saw the pane blocked, and Seen whether it
+	// did while this dialog was open. herdr knows dialogs by their text and may
+	// miss one: only a dialog it saw can it also see closed.
+	Blocked bool `json:"blocked,omitempty"`
+	Seen    bool `json:"seen,omitempty"`
+	// Inferred marks a stop taken from herdr's status. It is a guess, so any
+	// hook overrides it.
+	Inferred bool `json:"inferred,omitempty"`
 }
 
 // age is how long before now the state was set.
@@ -145,7 +157,7 @@ func (t turnState) next(p hookPayload, now time.Time) (turnState, bool) {
 			return t, false // a late event of the turn before
 		}
 		// A turn that is over is only changed by another end or another turn.
-		if t.Kind != turnWorking && !t.Dialog && !ends && p.PromptID == t.Prompt {
+		if t.Kind != turnWorking && !t.Dialog && !t.Inferred && !ends && p.PromptID == t.Prompt {
 			return t, false
 		}
 	}
@@ -153,6 +165,9 @@ func (t turnState) next(p hookPayload, now time.Time) (turnState, bool) {
 	switch p.Event {
 	case "UserPromptSubmit":
 		// Also what a background task or a cron that wakes the agent fires.
+		if t.Dialog && p.PromptID != "" && p.PromptID == t.Prompt {
+			return t, false // late: its own turn already opened a dialog
+		}
 	case "PreToolUse":
 		if p.ToolName == "AskUserQuestion" || p.ToolName == "ExitPlanMode" {
 			to = dialogState(p)
@@ -188,11 +203,12 @@ func (t turnState) next(p hookPayload, now time.Time) (turnState, bool) {
 		return t, false
 	}
 	to.Session, to.PrevSession, to.Transcript, to.At = p.SessionID, t.PrevSession, p.Transcript, now.UnixNano()
+	to.Blocked, to.Seen = t.Blocked, to.Dialog && t.Blocked
 	to.Prompt, to.PrevPrompt = t.Prompt, t.PrevPrompt
 	if p.PromptID != "" && p.PromptID != t.Prompt {
 		to.Prompt, to.PrevPrompt = p.PromptID, t.Prompt
 	}
-	if to.Kind == t.Kind && to.Text == t.Text && to.Prompt == t.Prompt &&
+	if to.Kind == t.Kind && to.Text == t.Text && to.Prompt == t.Prompt && to.Inferred == t.Inferred &&
 		to.Dialog == t.Dialog && to.DialogTool == t.DialogTool && to.DialogKey == t.DialogKey {
 		return t, false
 	}
@@ -200,23 +216,39 @@ func (t turnState) next(p hookPayload, now time.Time) (turnState, bool) {
 }
 
 // withStatus is the state after herdr reports the pane's agent status, for
-// what no hook tells: an approved permission (working again) and an
-// interrupted turn or a dismissed dialog (idle or done). herdr reads the
-// screen, so its word counts only for those two, and only against a state
-// that has settled (runStatus, refreshStops).
+// what no hook tells: an approved permission (working again), an interrupted
+// turn or a dismissed dialog (idle or done), and a dialog that fires no hook
+// (blocked). herdr reads the screen, so its word counts only for those, and
+// only once it has held for a moment (runStatus, refreshStops).
 func (t turnState) withStatus(status string, now time.Time) (turnState, bool) {
-	resting := status == "idle" || status == "done" // they differ in whether the user looked
+	to := t
+	to.Dialog, to.DialogTool, to.DialogKey, to.Seen, to.Inferred = false, "", "", false, false
 	switch {
 	case status == "working" && t.Dialog:
-		t.Kind, t.Text = turnWorking, textWorking
-	case resting && (t.Kind == turnWorking || t.Dialog):
-		t.Kind, t.Text = turnStopped, textStopped
+		to.Kind, to.Text = turnWorking, textWorking
+	case resting(status) && (t.Kind == turnWorking || t.Seen):
+		to.Kind, to.Text, to.Inferred = turnStopped, textStopped, true
+	case status == "blocked" && t.Kind == turnWorking:
+		to.Kind, to.Text, to.Dialog, to.Seen = turnUser, textBlocked, true, true
 	default:
 		return t, false
 	}
-	t.At, t.Dialog, t.DialogTool, t.DialogKey = now.UnixNano(), false, "", ""
-	return t, true
+	to.At, to.Blocked = now.UnixNano(), status == "blocked"
+	return to, true
 }
+
+// withBlocked notes whether herdr sees the pane blocked. It does not change
+// what the pane shows.
+func (t turnState) withBlocked(blocked bool) (turnState, bool) {
+	to := t
+	to.Blocked = blocked
+	to.Seen = t.Seen || (blocked && t.Dialog)
+	return to, to != t
+}
+
+// resting is the status of an agent that is not doing anything (idle and done
+// differ in whether the user looked).
+func resting(status string) bool { return status == "idle" || status == "done" }
 
 // closedBy says whether a finished tool is the one the open dialog was about.
 // The answers of a question and an approved plan come back with another
@@ -310,10 +342,42 @@ var scriptRunners = map[string]bool{"npm": true, "pnpm": true, "yarn": true, "bu
 	"deno": true, "turbo": true, "nx": true, "next": true, "nuxt": true, "vite": true, "astro": true, "remix": true,
 	"wrangler": true, "make": true, "just": true, "task": true, "cargo": true, "webpack": true}
 
-func serverCommand(words []string) bool {
-	for len(words) > 0 && reEnvVar.MatchString(words[0]) {
-		words = words[1:]
+// valueOptions are the options of the scriptRunners that take a value: the
+// word after one of them is not the script.
+var valueOptions = map[string]bool{"-C": true, "-F": true, "-w": true, "-n": true, "-p": true, "-f": true, "--filter": true,
+	"--prefix": true, "--workspace": true, "--cwd": true, "--dir": true, "--env": true, "--mode": true, "--project": true}
+
+// unwrapped is a command without what runs it: a subshell, quotes, variables,
+// env, nohup and the like, or a shell's -c.
+func unwrapped(words []string) []string {
+	var out []string
+	for _, w := range words {
+		if w = strings.Trim(w, "(){}'\"`"); w != "" {
+			out = append(out, w)
+		}
 	}
+	for len(out) > 0 {
+		name := filepath.Base(out[0])
+		switch {
+		case reEnvVar.MatchString(out[0]):
+			out = out[1:]
+		case slices.Contains([]string{"env", "nohup", "time", "sudo", "exec", "command", "setsid", "nice", "caffeinate"}, name):
+			for out = out[1:]; len(out) > 0 && strings.HasPrefix(out[0], "-"); {
+				out = out[1:]
+			}
+		case slices.Contains([]string{"sh", "bash", "zsh"}, name) && len(out) > 1 && reShellC.MatchString(out[1]):
+			out = out[2:]
+		default:
+			return out
+		}
+	}
+	return nil
+}
+
+var reShellC = regexp.MustCompile(`^-[a-z]*c$`)
+
+func serverCommand(words []string) bool {
+	words = unwrapped(words)
 	if len(words) == 0 {
 		return false
 	}
@@ -335,12 +399,13 @@ func serverCommand(words []string) bool {
 	if has("up") && (has("compose") || name == "docker-compose") {
 		return !has("-d", "--detach")
 	}
+	runner := scriptRunners[name]
 	for i, a := range args {
-		if i > 0 && strings.HasPrefix(args[i-1], "-") && args[i-1] != "--" {
-			continue // the value of an option, as in kubectl -n dev
+		if i > 0 && (valueOptions[args[i-1]] || (!runner && strings.HasPrefix(args[i-1], "-"))) {
+			continue // the value of an option
 		}
 		script, _, _ := strings.Cut(a, ":") // dev:web
-		if script == "serve" || (scriptRunners[name] && (script == "dev" || script == "start" || script == "watch")) {
+		if script == "serve" || (runner && (script == "dev" || script == "start" || script == "watch")) {
 			return true
 		}
 	}
@@ -517,9 +582,13 @@ func lockTurns(ws string) (unlock func(), ok bool) {
 var turnHerdr = herdrExec
 
 // unpublishedFile marks a workspace whose $stop does not say what its files
-// do: a report failed (it holds its sequence number), or an agent was still to
-// be detected on startup.
+// do: a report failed (it holds its sequence number), or agents were still to
+// be detected on startup (markUndetected).
 func unpublishedFile(ws string) string { return filepath.Join(turnsDir(), ws+".unpublished") }
+
+// markUndetected is the mark of a startup that hid a pane. It stays until a
+// report hides none: the agents come back one by one.
+const markUndetected = "0"
 
 func unpublished(ws string) bool {
 	_, err := os.Stat(unpublishedFile(ws))
@@ -576,11 +645,16 @@ func publishStop(ws, self string) (hidden bool) {
 		args = append(args, "--clear-token", "stop", "--clear-token", "stop_kind")
 	}
 	_, err := turnHerdr(turnReportTimeout, args...)
-	if err != nil {
+	mark := readText(unpublishedFile(ws)) // usually there is none
+	switch failed, _ := strconv.ParseInt(mark, 10, 64); {
+	case err != nil:
 		logf("stop report failed for %s: %v", ws, err)
-		writeText(unpublishedFile(ws), strconv.FormatInt(seq, 10))
-	} else if failed, _ := strconv.ParseInt(readText(unpublishedFile(ws)), 10, 64); failed <= seq {
-		os.Remove(unpublishedFile(ws)) // usually there is none
+		if mark != markUndetected {
+			writeText(unpublishedFile(ws), strconv.FormatInt(seq, 10))
+		}
+	case mark == markUndetected && hidden:
+	case mark != "" && failed <= seq:
+		os.Remove(unpublishedFile(ws))
 	}
 	return hidden
 }
@@ -614,7 +688,17 @@ func refreshStops(list wsList, ids []string, startup bool) {
 					return t, turnDrop
 				}
 			case live && settled >= turnGrace:
-				return saveIf(t.withStatus(status, time.Now()))
+				if status == "working" && !t.Seen {
+					break // maybe a dialog herdr does not know
+				}
+				noted, changed := t, false
+				if status == "blocked" {
+					noted, changed = t.withBlocked(true)
+				}
+				if to, moved := noted.withStatus(status, time.Now()); moved {
+					return to, turnSave
+				}
+				return saveIf(noted, changed)
 			}
 			return t, turnKeep
 		})
@@ -623,8 +707,21 @@ func refreshStops(list wsList, ids []string, startup bool) {
 		if wanted[id] && (found[id] || unpublished(id)) {
 			if publishStop(id, "") && startup {
 				// herdr's status event for that pane shows it again.
-				writeText(unpublishedFile(id), "0")
+				writeText(unpublishedFile(id), markUndetected)
 			}
+		}
+	}
+	// What closed workspaces leave behind.
+	marks, _ := filepath.Glob(filepath.Join(turnsDir(), "*.unpublished"))
+	for _, path := range marks {
+		if !exists[strings.TrimSuffix(filepath.Base(path), ".unpublished")] {
+			os.Remove(path)
+		}
+	}
+	moves, _ := filepath.Glob(filepath.Join(turnsDir(), "*.moved"))
+	for _, path := range moves {
+		if !exists[paneWorkspace(readText(path))] {
+			os.Remove(path)
 		}
 	}
 }
@@ -652,36 +749,60 @@ func runHook(stdin io.Reader) int {
 	if p.AgentID != "" || p.SessionID == "" || !rePane.MatchString(pane) {
 		return 0
 	}
-	// The common case, a tool of an agent already working, reads one file.
-	if _, changed := readTurn(pane).next(p, now); !changed && !unpublished(paneWorkspace(pane)) {
-		return 0
-	}
-	pane = followPane(pane)
-	changed := updateTurn(pane, func(t turnState) (turnState, turnChange) { return saveIf(t.next(p, now)) })
-	if ws := paneWorkspace(pane); changed || unpublished(ws) {
-		publishStop(ws, pane)
-	}
+	handleHook(pane, p, now)
 	return 0
 }
 
-// followPane is the pane's id now. HERDR_PANE_ID is the one it had when its
-// shell started; a pane moved to another workspace gets a new id, and herdr
-// still answers to the old one. The state left under the old id moves along.
-func followPane(pane string) string {
+// handleHook applies a hook of the agent that started in pane.
+func handleHook(pane string, p hookPayload, now time.Time) {
+	// The common case, a tool of an agent already working, reads one file. A
+	// pane with no state may be one that moved: only herdr knows.
+	known := pane
+	if to := readText(movedFile(pane)); rePane.MatchString(to) {
+		known = to
+	}
+	if t := readTurn(known); t.At != 0 {
+		if _, changed := t.next(p, now); !changed && !unpublished(paneWorkspace(known)) {
+			return
+		}
+	}
+	known = followPane(pane, known, p.SessionID)
+	changed := updateTurn(known, func(t turnState) (turnState, turnChange) { return saveIf(t.next(p, now)) })
+	if ws := paneWorkspace(known); changed || unpublished(ws) {
+		publishStop(ws, known)
+	}
+}
+
+// movedFile holds the current id of a pane that moved to another workspace,
+// under the id its shell started with.
+func movedFile(pane string) string { return filepath.Join(turnsDir(), pane+".moved") }
+
+// followPane is a pane's id now. pane is HERDR_PANE_ID, the one it had when
+// its shell started, and known the last one seen: a pane moved to another
+// workspace gets a new id, and herdr still answers to the old one. The state
+// of the session left under the known id moves along.
+func followPane(pane, known, session string) string {
 	now, _, ok := paneNow(pane)
-	if !ok || now == pane || !rePane.MatchString(now) {
-		return pane
+	if !ok || !rePane.MatchString(now) || now == known {
+		return known
+	}
+	if now == pane {
+		os.Remove(movedFile(pane))
+	} else {
+		writeText(movedFile(pane), now)
 	}
 	var old turnState
-	moved := updateTurn(pane, func(t turnState) (turnState, turnChange) {
-		if old = t; t.At == 0 {
-			return t, turnKeep
+	if updateTurn(known, func(t turnState) (turnState, turnChange) {
+		if t.At == 0 || (known != pane && t.Session != session) {
+			return t, turnKeep // nothing there, or by now another pane's
 		}
+		old = t
 		return t, turnDrop
-	})
-	if moved {
-		updateTurn(now, func(t turnState) (turnState, turnChange) { return saveIf(old, t.At < old.At) })
-		publishStop(paneWorkspace(pane), "")
+	}) {
+		updateTurn(now, func(t turnState) (turnState, turnChange) {
+			return saveIf(old, old.Session == session && t.At < old.At)
+		})
+		publishStop(paneWorkspace(known), "")
 	}
 	return now
 }
@@ -707,14 +828,19 @@ func paneNow(pane string) (id, status string, ok bool) {
 	return r.Result.Pane.ID, r.Result.Pane.Status, true
 }
 
-// turnSleep waits for a state to settle. Tests replace it.
-var turnSleep = time.Sleep
+// The clock of runStatus. Tests replace it.
+var (
+	turnNow   = time.Now
+	turnSleep = time.Sleep
+)
 
 // runStatus handles herdr's pane.agent_status_changed event. The event may be
 // about something older than the state, or come before a hook of the same
 // moment has written its own, and it does not repeat. So it is never dropped
-// for being early: it waits until the state is turnGrace old and then asks
-// herdr what the status is by now.
+// for being early: the state must be turnGrace old, and a status that would
+// say more than a dialog was approved must hold for turnGrace too (a screen
+// passes through idle while a dialog replaces the spinner). Only then, and if
+// herdr still says so, it counts.
 func runStatus() int {
 	var e struct {
 		Data struct {
@@ -730,30 +856,63 @@ func runStatus() int {
 	if !rePane.MatchString(pane) {
 		return 0
 	}
+	since := turnNow() // when herdr first said status
+	noteBlocked(pane, status)
 	changed := false
-	for try := 0; try < 3 && !changed; try++ {
+	// A failed read is tried again; the deadline is for a pane that never rests.
+	for reads, deadline := 0, since.Add(5*turnGrace); reads < 3 && !changed && turnNow().Before(deadline); {
 		t := readTurn(pane)
-		if _, affected := t.withStatus(status, time.Now()); !affected {
+		if _, affected := t.withStatus(status, turnNow()); !affected {
 			break
 		}
-		if left := turnGrace - t.age(time.Now()); left > 0 {
-			turnSleep(left)
+		wait := turnGrace - t.age(turnNow())
+		if status != "working" {
+			wait = max(wait, turnGrace-turnNow().Sub(since))
+		}
+		if wait > 0 {
+			turnSleep(wait)
 			continue
 		}
 		_, now, ok := paneNow(pane)
 		if !ok {
-			break
+			reads++
+			turnSleep(turnRetry)
+			continue
 		}
-		status = now
+		if now != status && !(resting(now) && resting(status)) {
+			status, since = now, turnNow()
+			continue
+		}
 		changed = updateTurn(pane, func(cur turnState) (turnState, turnChange) {
 			if cur.At != t.At {
 				return cur, turnKeep // a hook said something newer
 			}
-			return saveIf(cur.withStatus(now, time.Now()))
+			return saveIf(cur.withStatus(now, turnNow()))
 		})
 	}
 	if ws := paneWorkspace(pane); changed || (readTurn(pane).Kind != "" && unpublished(ws)) {
 		publishStop(ws, "")
 	}
 	return 0
+}
+
+// noteBlocked keeps whether herdr sees the pane blocked. Two events of one
+// moment may be handled in either order, so the note is what herdr says now.
+func noteBlocked(pane, status string) {
+	t := readTurn(pane)
+	if t.At == 0 {
+		return
+	}
+	if _, changes := t.withBlocked(status == "blocked"); !changes {
+		return
+	}
+	if _, now, ok := paneNow(pane); ok {
+		status = now
+	}
+	updateTurn(pane, func(t turnState) (turnState, turnChange) {
+		if t.At == 0 {
+			return t, turnKeep
+		}
+		return saveIf(t.withBlocked(status == "blocked"))
+	})
 }

@@ -205,16 +205,22 @@ without a migration, or every descriptor is generated again.
   `prompt_id` names the turn; within `turnGrace` (2s) a late event of a turn
   that is over, of the turn before or of a session that ended is ignored.
 - Claude Code fires nothing when a permission is approved (until the tool
-  ends) or when the user interrupts a turn (no Stop at all). herdr's status
-  event covers those two and nothing else: it never overrides what a Stop said.
-  It comes once, so `runStatus` waits until the state is `turnGrace` old and
-  asks herdr again instead of dropping it. A background task that wakes the
-  agent is a plain UserPromptSubmit.
+  ends), when the user interrupts a turn (no Stop at all) and for some dialogs
+  (auto mode's own). herdr's status event covers those and nothing else: it
+  never overrides what a Stop said. It comes once, so `runStatus` does not drop
+  an early one: idle and blocked must hold for `turnGrace` from the event (the
+  screen passes through idle while a dialog opens), then herdr is asked again.
+  A stop taken from it is `Inferred` and any hook overrides it. Idle closes a
+  dialog only when herdr had seen it blocked (`Seen`): herdr knows dialogs by
+  their text and may miss one. A background task that wakes the agent is a
+  plain UserPromptSubmit.
 - The `turns/` lock is never held across a herdr call. Reports are ordered by
   `--seq`, taken before the files are read; a failed one leaves
-  `turns/<workspace id>.unpublished` and the next event reports again.
+  `turns/<workspace id>.unpublished` and the next event reports again. On
+  startup the same mark (`0`) stays until no pane of the space is hidden.
 - `HERDR_PANE_ID` keeps the id a pane started with; after a move to another
-  workspace `pane get` answers it with the new one (`followPane`).
+  workspace `pane get` answers it with the new one (`followPane`), kept in
+  `turns/<old pane id>.moved` so the next hooks need not ask.
 - Focus events are throttled per workspace (`last/`); focus and rename never
   regroup.
 - A linked worktree whose checkout is gone (`os.IsNotExist` on the stat of

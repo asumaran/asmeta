@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -95,8 +96,34 @@ func TestTurnOrder(t *testing.T) {
 		},
 		"a second permission, then both dismissed": {
 			{0, "PermissionRequest", bashInput, "user"},
-			{10 * ms, "PermissionRequest", otherBash, "user"},
+			{20 * ms, "status", "blocked", "user"},
+			{30 * ms, "PermissionRequest", otherBash, "user"}, // herdr says nothing new
 			{5 * time.Second, "status", "idle", "stopped"},
+		},
+		"herdr sees the dialog before its hook is handled": {
+			{0, "UserPromptSubmit", ``, "working"},
+			{5 * time.Second, "blocked", ``, "working"},
+			{5*time.Second + 5*ms, "PermissionRequest", bashInput, "user"},
+			{9 * time.Second, "status", "idle", "stopped"},
+		},
+		"herdr does not recognize the dialog": {
+			{0, "PermissionRequest", bashInput, "user"},
+			{5 * time.Second, "status", "idle", "user"},
+		},
+		"a dialog that fires no hook": {
+			{0, "PreToolUse", bashInput, "working"},
+			{5 * time.Second, "status", "blocked", "user"},
+			{9 * time.Second, "status", "working", "working"},
+		},
+		"a stop guessed from herdr, then the real one": {
+			{0, "UserPromptSubmit", ``, "working"},
+			{time.Minute, "status", "idle", "stopped"},
+			{time.Minute + 5*ms, "Stop", ``, "stopped"},
+			{time.Minute + 9*ms, "PostToolUse", bashInput, "stopped"}, // late
+		},
+		"the prompt arrives after its own dialog": {
+			{0, "PreToolUse", askInput, "user"},
+			{5 * ms, "UserPromptSubmit", ``, "user"},
 		},
 		"a question answered": {
 			{0, "PreToolUse", askInput, "user"},
@@ -154,7 +181,10 @@ func TestTurnOrder(t *testing.T) {
 		var s turnState
 		for i, st := range steps {
 			now := turnT0.Add(st.after)
-			if st.event == "status" {
+			if st.event == "blocked" { // only noted, not acted on yet
+				s, _ = s.withBlocked(true)
+			} else if st.event == "status" {
+				s, _ = s.withBlocked(st.fields == "blocked")
 				s, _ = s.withStatus(st.fields, now)
 			} else {
 				s, _ = s.next(hook(t, st.event, st.fields), now)
@@ -198,8 +228,10 @@ func TestNeverEnds(t *testing.T) {
 		"npm run dev": true, "pnpm dev:web": true, "npm start": true, "vitest --watch": true, "PORT=1 pnpm --filter web dev": true,
 		"cd web && npm run dev": true, "npm run dev && gh run watch 123": true, "hugo serve": true,
 		"docker compose -f x.yml up": true, "kubectl port-forward svc/a 80": true, "tail -n 5 -f log": true,
-		"python3 -m http.server 80": true,
-		"sleep 20":                  false, "go test ./... > /dev/null 2>&1": false, "./start-job.sh": false,
+		"python3 -m http.server 80": true, "nohup npm run dev": true, "env PORT=3 npm run dev": true, "(npm run dev)": true,
+		"bash -c 'npm run dev'": true, "zsh -lc \"cd web && npm start\"": true, "npm --silent start": true, "nohup sleep 20": false,
+		"bash -c 'sleep 20'": false, "npm run build --env dev": false, "make -C dev build": false, "env": false,
+		"sleep 20": false, "go test ./... > /dev/null 2>&1": false, "./start-job.sh": false,
 		"gh run watch 123": false, "gh pr checks 5 --watch": false, "docker compose up -d": false,
 		"kubectl rollout status deploy/web -n dev": false, "./deploy.sh --env dev": false,
 		"echo start && sleep 120": false, "git checkout dev && make build": false, "": false,
@@ -217,6 +249,10 @@ type fakeHerdr struct {
 	pane   string // what `pane get` says the pane's id is
 	status string // and its status
 	down   bool   // reports fail
+	gets   int    // calls to `pane get`
+	lost   int    // how many of them fail first
+	clock  time.Duration
+	during func() // runs once, in the first wait
 }
 
 // fakeTurns points the turn state at a scratch dir and herdr at a fake.
@@ -228,7 +264,7 @@ func fakeTurns(t *testing.T) *fakeHerdr {
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
 	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
 	h := &fakeHerdr{pane: "w1:p1"}
-	oldDir, oldHerdr, oldSleep := stateDir, turnHerdr, turnSleep
+	oldDir, oldHerdr, oldSleep, oldNow := stateDir, turnHerdr, turnSleep, turnNow
 	stateDir = dir
 	turnHerdr = func(_ time.Duration, args ...string) ([]byte, error) {
 		call := strings.Join(args, " ")
@@ -236,6 +272,9 @@ func fakeTurns(t *testing.T) *fakeHerdr {
 		case call == "agent list":
 			return []byte(`{"result":{"agents":[` + h.agents + `]}}`), nil
 		case strings.HasPrefix(call, "pane get"):
+			if h.gets++; h.gets <= h.lost {
+				return nil, errors.New("timeout")
+			}
 			return []byte(`{"result":{"pane":{"pane_id":"` + h.pane + `","agent_status":"` + h.status + `"}}}`), nil
 		case h.down:
 			return nil, errors.New("down")
@@ -245,8 +284,15 @@ func fakeTurns(t *testing.T) *fakeHerdr {
 		h.calls = append(h.calls, call[:i]+rest)
 		return nil, nil
 	}
-	turnSleep = func(time.Duration) { t.Error("unexpected wait") }
-	t.Cleanup(func() { stateDir, turnHerdr, turnSleep = oldDir, oldHerdr, oldSleep })
+	turnNow = func() time.Time { return time.Now().Add(h.clock) }
+	turnSleep = func(d time.Duration) {
+		if f := h.during; f != nil {
+			h.during = nil
+			f()
+		}
+		h.clock += d
+	}
+	t.Cleanup(func() { stateDir, turnHerdr, turnSleep, turnNow = oldDir, oldHerdr, oldSleep, oldNow })
 	return h
 }
 
@@ -353,81 +399,167 @@ func TestMostUrgentPane(t *testing.T) {
 	h.want(t, shown("w1", "failed", textFailed)) // too new for herdr to list
 }
 
-// TestConcurrentHooks runs many hooks of two panes at once: no event is lost
-// and no lock is left behind.
+// TestConcurrentHooks runs the hooks of several panes of a workspace at once,
+// as separate processes would: the report herdr keeps, the one with the
+// highest sequence number, says what the files say.
 func TestConcurrentHooks(t *testing.T) {
 	fakeTurns(t)
-	turnHerdr = func(time.Duration, ...string) ([]byte, error) { return nil, errors.New("down") }
+	var mu sync.Mutex
+	last, kept := int64(0), ""
+	turnHerdr = func(_ time.Duration, args ...string) ([]byte, error) {
+		if args[0] != "workspace" {
+			return nil, errors.New("not now")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if seq, _ := strconv.ParseInt(args[6], 10, 64); seq > last {
+			last, kept = seq, args[8]
+		}
+		return nil, nil
+	}
 	var wg sync.WaitGroup
-	for i := range 40 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			pane := fmt.Sprintf("w1:p%d", i%2)
-			updateTurn(pane, func(s turnState) (turnState, turnChange) {
-				s.At++
-				return s, turnSave
-			})
-		}()
+	for pane := range 4 {
+		for turn := range 10 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				p := hookPayload{Event: "Stop", SessionID: fmt.Sprint("s", pane), PromptID: fmt.Sprint("p", turn),
+					LastMessage: fmt.Sprintf("Pane %d turn %d?", pane, turn)}
+				handleHook(fmt.Sprintf("w1:p%d", pane), p, time.Now())
+			}()
+		}
 	}
 	wg.Wait()
-	if a, b := readTurn("w1:p0").At, readTurn("w1:p1").At; a != 20 || b != 20 {
-		t.Errorf("updates kept: %d and %d of 20", a, b)
+	var states []turnState
+	for _, pane := range turnPanes("w1") {
+		states = append(states, readTurn(pane))
+	}
+	if best, ok := mostUrgent(states); !ok || len(states) != 4 || kept != "stop="+best.Text {
+		t.Errorf("herdr keeps %q, the files of %d panes say %q", kept, len(states), best.Text)
+	}
+}
+
+// event runs herdr's status event for a pane.
+func (h *fakeHerdr) event(t *testing.T, pane, status string) {
+	t.Helper()
+	t.Setenv("HERDR_PLUGIN_EVENT_JSON", `{"event":"pane_agent_status_changed","data":{"pane_id":"`+pane+`","agent_status":"`+status+`"}}`)
+	if runStatus() != 0 {
+		t.Error("exit")
+	}
+}
+
+func setTurn(pane string, s turnState, age time.Duration) {
+	s.At = time.Now().Add(-age).UnixNano()
+	writeJSONFile(turnFile(pane), s)
+}
+
+func TestMovedPaneSessionEnd(t *testing.T) {
+	h := fakeTurns(t)
+	run1("UserPromptSubmit", "")
+	h.pane = "w5:p9"
+	run1("Stop", `"last_assistant_message":"Push?"`)
+	run1("UserPromptSubmit", `"prompt_id":"p2"`)
+	h.gets, h.calls = 0, nil
+	for range 5 {
+		run1("PreToolUse", `"prompt_id":"p2",`+bashInput)
+	}
+	if h.gets != 0 {
+		t.Errorf("%d reads of the pane for tools that change nothing", h.gets)
+	}
+	run1("SessionEnd", `"prompt_id":"p2"`)
+	h.want(t, cleared("w5"))
+}
+
+func TestStartupMarkWaitsForEveryAgent(t *testing.T) {
+	h := fakeTurns(t)
+	setTurn("w1:p1", turnState{Kind: turnUser, Text: "te espera: Push?"}, time.Minute)
+	setTurn("w1:p2", turnState{Kind: turnStopped, Text: textStopped}, time.Minute)
+	writeText(unpublishedFile("w1"), "0")
+	h.agents, h.status = `{"agent":"claude","pane_id":"w1:p2"}`, "idle"
+	h.event(t, "w1:p2", "idle")
+	h.agents += `,{"agent":"claude","pane_id":"w1:p1"}`
+	h.event(t, "w1:p1", "idle")
+	h.want(t, shown("w1", "stopped", textStopped), shown("w1", "user", "te espera: Push?"))
+	if unpublished("w1") {
+		t.Error("the mark goes once every agent shows")
+	}
+}
+
+func TestQuestionAfterALongTurn(t *testing.T) {
+	// The screen passes through idle while the dialog replaces the spinner; the
+	// hooks of the dialog come right after, whether or not the event waits.
+	h := fakeTurns(t)
+	h.agents, h.status = `{"agent":"claude","pane_id":"w1:p1"}`, "idle"
+	setTurn("w1:p1", turnState{Kind: turnWorking, Text: textWorking, Session: "s1", Prompt: "p1"}, time.Minute)
+	hooks := func() {
+		run1("PreToolUse", askInput)
+		run1("PermissionRequest", askInput)
+		h.status = "blocked"
+	}
+	h.during = hooks
+	h.event(t, "w1:p1", "idle")
+	if h.during != nil {
+		hooks()
+	}
+	if got := readTurn("w1:p1").Text; got != "te espera: Which database?" {
+		t.Errorf("the question is lost: %q", got)
 	}
 }
 
 func TestRunStatus(t *testing.T) {
-	h := fakeTurns(t)
-	h.agents = `{"agent":"claude","pane_id":"w1:p1"}`
-	event := func(pane, status string) {
-		t.Setenv("HERDR_PLUGIN_EVENT_JSON", `{"event":"pane_agent_status_changed","data":{"pane_id":"`+pane+`","agent_status":"`+status+`"}}`)
-		if runStatus() != 0 {
-			t.Error("exit")
+	const pane = "w1:p1"
+	working := turnState{Kind: turnWorking, Text: textWorking, Session: "s1"}
+	dialog := turnState{Kind: turnUser, Text: "te espera: permiso", Session: "s1", Dialog: true}
+	seen := dialog
+	seen.Seen, seen.Blocked = true, true
+	question := turnState{Kind: turnUser, Text: "te espera: Push?", Session: "s1"}
+	cases := []struct {
+		name       string
+		from       turnState
+		age        time.Duration
+		event, now string // what herdr reports, and what it says when asked
+		lost       int
+		want       string
+	}{
+		{"approved", seen, time.Minute, "working", "working", 0, textWorking},
+		{"approved at once", dialog, 100 * time.Millisecond, "working", "working", 0, textWorking},
+		{"approved, the first reads fail", dialog, time.Minute, "working", "working", 2, textWorking},
+		{"dismissed", seen, time.Minute, "idle", "done", 0, textStopped},
+		{"still open", seen, time.Minute, "idle", "blocked", 0, dialog.Text},
+		{"a dialog herdr never saw", dialog, time.Minute, "idle", "idle", 0, dialog.Text},
+		{"interrupted", working, time.Minute, "done", "done", 0, textStopped},
+		{"interrupted at once", working, 100 * time.Millisecond, "done", "done", 0, textStopped},
+		{"idle for an instant", working, time.Minute, "idle", "working", 0, textWorking},
+		{"a dialog with no hook", working, time.Minute, "blocked", "blocked", 0, textBlocked},
+		{"blocked for an instant", working, time.Minute, "blocked", "working", 0, textWorking},
+		{"idle, then a dialog with no hook", working, time.Minute, "idle", "blocked", 0, textBlocked},
+		{"a question in the text", question, time.Minute, "blocked", "blocked", 0, question.Text},
+	}
+	for _, c := range cases {
+		h := fakeTurns(t)
+		h.agents, h.status, h.lost = `{"agent":"claude","pane_id":"w1:p1"}`, c.now, c.lost
+		setTurn(pane, c.from, c.age)
+		h.event(t, pane, c.event)
+		if got := readTurn(pane).Text; got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+		if n := len(h.calls); (n == 1) != (c.want != c.from.Text) {
+			t.Errorf("%s: %d reports", c.name, n)
+		}
+		if h.clock > 5*turnGrace {
+			t.Errorf("%s: waited %s", c.name, h.clock)
 		}
 	}
-	set := func(kind string, dialog bool, age time.Duration) {
-		writeJSONFile(turnFile("w1:p1"), turnState{Kind: kind, Text: kind, Dialog: dialog, At: time.Now().Add(-age).UnixNano()})
-	}
-	set(turnUser, true, time.Minute)
-	h.status = "blocked"
-	event("w1:p9", "working") // a pane with no hooks
-	event("w1:p1", "idle")    // herdr says blocked by now: old news
-	event("w1:p1", "blocked")
-	h.want(t)
-	h.status = "working"
-	event("w1:p1", "working")
-	h.want(t, shown("w1", "working", "trabajando"))
 
-	// Esc a moment after the prompt: the event comes once, too early.
-	waits := 0
-	settle := func(kind string, dialog bool) {
-		turnSleep = func(d time.Duration) {
-			if waits++; d <= 0 || d > turnGrace {
-				t.Errorf("wait of %s", d)
-			}
-			set(kind, dialog, turnGrace) // time passes
-		}
-	}
-	set(turnWorking, false, 100*time.Millisecond)
-	settle(turnWorking, false)
-	h.status = "done"
-	event("w1:p1", "done")
-	h.want(t, shown("w1", "stopped", textStopped))
-	// A permission approved at once.
-	set(turnUser, true, 100*time.Millisecond)
-	settle(turnUser, true)
-	h.status = "working"
-	event("w1:p1", "working")
-	h.want(t, shown("w1", "working", "trabajando"))
-	// herdr's done beats the Stop hook: the Stop has the last word.
-	set(turnWorking, false, 100*time.Millisecond)
-	settle(turnWaiting, false)
-	h.status = "done"
-	event("w1:p1", "done")
+	// herdr's done beats the Stop hook of a long turn: only the Stop shows.
+	h := fakeTurns(t)
+	h.agents, h.status = `{"agent":"claude","pane_id":"w1:p1"}`, "done"
+	setTurn(pane, working, time.Minute)
+	h.during = func() { run1("Stop", `"last_assistant_message":"Push?"`) }
+	h.event(t, pane, "done")
+	h.want(t, shown("w1", "user", "te espera: Push?"))
+	h.event(t, "w1:p9", "working") // a pane with no hooks
 	h.want(t)
-	if waits != 3 || readTurn("w1:p1").Kind != turnWaiting {
-		t.Errorf("waits %d, %+v", waits, readTurn("w1:p1"))
-	}
 }
 
 func TestRefreshStops(t *testing.T) {
@@ -444,6 +576,8 @@ func TestRefreshStops(t *testing.T) {
 		writeJSONFile(turnFile("w1:p1"), turnState{Kind: turnUser, Text: "te espera: x", At: old}) // killed
 		writeJSONFile(turnFile("w1:p2"), turnState{Kind: turnWorking, Text: textWorking, At: old}) // interrupted
 		writeJSONFile(turnFile("w9:p1"), turnState{Kind: turnWorking, Text: textWorking, At: old}) // closed space
+		writeText(unpublishedFile("w9"), "1")
+		writeText(movedFile("w9:p1"), "w9:p2")
 	}
 
 	fill()
@@ -455,6 +589,9 @@ func TestRefreshStops(t *testing.T) {
 	fill()
 	refreshStops(list, []string{"w1", "w2"}, false)
 	h.want(t, shown("w1", "stopped", textStopped))
+	if unpublished("w9") || readText(movedFile("w9:p1")) != "" {
+		t.Error("a closed space leaves nothing behind")
+	}
 	if got := turnPanes(""); len(got) != 1 || got[0] != "w1:p2" || unpublished("w1") {
 		t.Errorf("files left: %v", got)
 	}
