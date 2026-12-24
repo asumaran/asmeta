@@ -1,3 +1,9 @@
+## v0.14.0 (2026-12-24)
+
+* fix(turn): claim no pending items only when GitHub just answered (fd455be)
+* fix(turn): trust a pending list only for its own stop and with known facts (00fb068)
+* feat(turn): list what is pending when an agent stops, off by default (08cbb1c)
+
 ## v0.13.0 (2026-12-24)
 
 * fix(turn): keep questions a passing idle or a moved pane would lose (a4bd479)
