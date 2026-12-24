@@ -1,3 +1,9 @@
+## v0.13.0 (2026-12-24)
+
+* fix(turn): keep questions a passing idle or a moved pane would lose (a4bd479)
+* fix(turn): survive early, late and lost turn events (bc78967)
+* feat(turn): say why each space's agent stopped (9b598d8)
+
 ## v0.12.0 (2026-12-19)
 
 * feat(ai): pick the descriptor language per repo owner (0b8c56b)
