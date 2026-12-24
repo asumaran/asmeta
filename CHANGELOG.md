@@ -1,3 +1,7 @@
+## v0.14.1 (2026-12-24)
+
+* fix(turn): write the stop reason in English (fde430c)
+
 ## v0.14.0 (2026-12-24)
 
 * fix(turn): claim no pending items only when GitHub just answered (fd455be)
