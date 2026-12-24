@@ -248,9 +248,16 @@ without a migration, or every descriptor is generated again.
   spaces whose PR changed get a regular run of their own (`startPass`), which
   also makes descriptors and regroups.
 - `turnState.Said` (a hash of the last message) tells apart two stops of one
-  turn, when a Stop hook makes the agent go on. Without facts for the workspace
-  (`pendingFacts.Known`) no list shows: an unknown open PR would read as
-  nothing left.
+  turn, when a Stop hook makes the agent go on; it is only set while the list
+  is on. `pendingFacts.Known` needs an answer about the space's own PR less
+  than an hour old (`pendingFresh`), and the drain one newer than itself: with
+  `gh` failing no list shows, since an unknown open PR would read as nothing
+  left. Another PR of the ticket last seen open longer ago (`Unsure`) only
+  forbids the empty list.
+- An item goes only when every PR it names is merged or closed
+  (`pendingFacts.settled`); one of another repo cannot be told and stays. An
+  item saying the work can be merged or closed never reaches the row
+  (`reClearance`), and a list of nothing else is no answer.
 - `HERDR_PANE_ID` keeps the id a pane started with; after a move to another
   workspace `pane get` answers it with the new one (`followPane`), kept in
   `turns/<old pane id>.moved` so the next hooks need not ask.

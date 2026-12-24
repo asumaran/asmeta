@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -30,6 +31,12 @@ func TestParsePending(t *testing.T) {
 		{"a label alone", "<pending>\n[pr]\n</pending>", nil, false},
 		{"empty, then one cut short", "<pending/> No:\n<pending>\n[pr] Merg", nil, false},
 		{"no answer", "", nil, false},
+		{"a clearance goes", "<pending>\n[pr] Listo para mergear el PR 12\n[other] Probar\n[other] Ya puedes cerrar la sesión\n</pending>", []pendingItem{{"other", "Probar"}}, true},
+		{"only a clearance", "<pending>\n[other] listo para merge, puedes cerrar\n</pending>", nil, false},
+		{"in English", "<pending>\n[pr] Ready to merge\n</pending>", nil, false},
+		{"other wordings", "<pending>\n[pr] El PR se puede mergear\n[other] La sesión puede cerrarse\n[other] Puedes cerrar si quieres\n[pr] You can merge it\n[ci] Mirar CI\n</pending>", []pendingItem{{"ci", "Mirar CI"}}, true},
+		{"a task about merging stays", "<pending>\n[pr] Decidir si se puede mergear\n[pr] Dejar listo para review\n</pending>",
+			[]pendingItem{{"pr", "Decidir si se puede mergear"}, {"pr", "Dejar listo para review"}}, true},
 	}
 	for _, c := range cases {
 		if got, ok := parsePending(c.answer); ok != c.ok || !reflect.DeepEqual(got, c.want) {
@@ -56,6 +63,16 @@ func TestPendingFacts(t *testing.T) {
 		{"PR99 is another PR too", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear PR99"}}, "falta: Mergear PR99"},
 		{"merged, and the item names its issue", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear el PR 12 (cierra #45)"}}, textNothing},
 		{"another PR does not hide the open one", pendingFacts{PR: pr("open", "", false)}, []pendingItem{other}, "falta: Mergear el PR 99 (+1)"},
+		{"one of several is open: Mergear los PRs #12 y #13", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear los PRs #12 y #13"}}, "falta: Mergear los PRs #12 y #13"},
+		{"one of several is open: Mergear #12 y #13", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear #12 y #13"}}, "falta: Mergear #12 y #13"},
+		{"one of several is open: Mergear PRs 12 y 13", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear PRs 12 y 13"}}, "falta: Mergear PRs 12 y 13"},
+		{"one of several is open: Mergear el PR 12 y el PR 13", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear el PR 12 y el PR 13"}}, "falta: Mergear el PR 12 y el PR 13"},
+		{"one of several is open: Mergear PR 12, 13", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear PR 12, 13"}}, "falta: Mergear PR 12, 13"},
+		{"one of several is open: Mergear los dos PRs", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear los dos PRs"}}, "falta: Mergear los dos PRs"},
+		{"one of several is open: Mergear otro-repo#12", pendingFacts{PR: pr("merged", "", false)}, []pendingItem{{"pr", "Mergear otro-repo#12"}}, "falta: Mergear otro-repo#12"},
+		{"all are done: Mergear los PRs #12 y #13", pendingFacts{PR: pr("merged", "", false), Done: []int{12, 13}}, []pendingItem{{"pr", "Mergear los PRs #12 y #13"}}, textNothing},
+		{"all are done: Mergear #12 y #13", pendingFacts{PR: pr("merged", "", false), Done: []int{12, 13}}, []pendingItem{{"pr", "Mergear #12 y #13"}}, textNothing},
+		{"all are done: Mergear PRs 12 y 13", pendingFacts{PR: pr("merged", "", false), Done: []int{12, 13}}, []pendingItem{{"pr", "Mergear PRs 12 y 13"}}, textNothing},
 		{"failed CI first, said once", pendingFacts{PR: pr("open", "failure", false)}, []pendingItem{merge, ci}, "falta: arreglar CI en pr#12 (+1)"},
 		{"conflicts", pendingFacts{PR: pr("draft", "", true)}, []pendingItem{deploy}, "falta: resolver conflictos en pr#12 (+1)"},
 		{"an open PR is never nothing", pendingFacts{PR: pr("open", "success", false)}, nil, "falta: pr#12 sigue abierto"},
@@ -89,10 +106,10 @@ func TestFactsOf(t *testing.T) {
 			at = at.Add(-2 * pendingFresh)
 		}
 		prs.Branches["me/a"][branch] = sharedBranch{URL: &u, CheckedAt: at}
-		prs.Pulls[u] = sharedPR{Number: n, State: state, Checks: "failure", Mergeable: "conflicting"}
+		prs.Pulls[u] = sharedPR{Repo: "me/a", Number: n, State: state, Checks: "failure", Mergeable: "conflicting", CheckedAt: at}
 	}
 	w := &workspace{path: gitRepo(t, "me/a", "ABC-1"), ticket: "ABC-1", ticketState: "done", prURL: "https://github.com/me/a/pull/1"}
-	want := pendingFacts{Known: true, Ticket: "ABC-1", PR: pendingPR{1, "open", "failure", true}, Others: []pendingPR{{2, "open", "failure", true}}, TicketDone: true}
+	want := pendingFacts{Known: true, Unsure: true, Done: []int{3}, Ticket: "ABC-1", PR: pendingPR{1, "open", "failure", true}, Others: []pendingPR{{2, "open", "failure", true}}, TicketDone: true}
 	if got := factsOf(w, prs); !reflect.DeepEqual(got, want) {
 		t.Errorf("facts = %+v", got)
 	}
@@ -438,4 +455,94 @@ func TestDrainPassesChangesOn(t *testing.T) {
 	if _, known := refreshForPending("w1"); !known || !slices.Equal(passed, []string{"w2"}) {
 		t.Errorf("known %v, passed %v", known, passed)
 	}
+}
+
+// Off, a second stop of the same turn does what it did before the list existed.
+func TestSecondStopWithTheListOff(t *testing.T) {
+	h, _, drains := pendingSetup(t)
+	writeText(os.Getenv("ASMETA_PENDING_FILE"), "off")
+	run1("Stop", `"last_assistant_message":"Uno"`)
+	h.want(t, shown("w1", "stopped", textStopped))
+	before, gets := readText(turnFile("w1:p1")), h.gets
+	run1("Stop", `"last_assistant_message":"Dos"`)
+	h.want(t)
+	if after := readText(turnFile("w1:p1")); after != before || strings.Contains(after, "said") || h.gets != gets || *drains != 0 {
+		t.Errorf("before %s\nafter  %s\n%d pane gets, %d drains", before, after, h.gets-gets, *drains)
+	}
+
+	// A state left from when it was on is not a new stop either.
+	s := readTurn("w1:p1")
+	s.Said = "abc"
+	writeJSONFile(turnFile("w1:p1"), s)
+	run1("Stop", `"last_assistant_message":"Tres"`)
+	h.want(t)
+}
+
+// Without GitHub's answer an empty list proves nothing.
+func TestPendingWithoutGitHub(t *testing.T) {
+	h, transcript, _ := pendingSetup(t)
+	home := os.Getenv("HOME")
+	repo := gitRepo(t, "me/a", "feat/x")
+	list := fmt.Sprintf(`{"result":{"workspaces":[{"workspace_id":"w1","label":"one","worktree":{"checkout_path":%q}}]}}`, repo)
+	os.WriteFile(os.Getenv("HERDR_BIN_PATH"), []byte("#!/bin/sh\necho '"+list+"'\n"), 0o755)
+	gh := func(script string) { os.WriteFile(filepath.Join(home, "gh"), []byte("#!/bin/sh\n"+script+"\n"), 0o755) }
+	t.Setenv("PATH", home+":/usr/bin:/bin")
+	t.Setenv("GH_ACCOUNTS_MAP", filepath.Join(home, "none"))
+	oldPass := startPass
+	t.Cleanup(func() { startPass = oldPass })
+	startPass = func([]string) error { return nil }
+	askModelAs = func(string, string) string { return "<pending/>" }
+	drain := func(prompt, want string) {
+		t.Helper()
+		run1("Stop", fmt.Sprintf(`"transcript_path":%q,"prompt_id":%q`, transcript, prompt))
+		h.calls = nil
+		runPendingDrain()
+		h.want(t, shown("w1", "stopped", want))
+	}
+	gh("exit 1")
+	drain("p1", textStopped)
+	gh(`echo '{"data":{"r0":{"b0":{"nodes":[]}}}}'`)
+	drain("p2", textNothing)
+	gh("exit 1") // the answer of a moment ago does not count for this stop
+	drain("p3", textStopped)
+
+	exec.Command("git", "-C", repo, "checkout", "-q", "-b", "main").Run() // no PR is looked up there
+	drain("p4", textNothing)
+}
+
+// Another PR last seen open, long ago: not "nothing", but the rest still shows.
+func TestPendingUnsure(t *testing.T) {
+	h, _, _ := pendingSetup(t)
+	at := time.Now().UnixNano()
+	writeJSONFile(turnFile("w1:p1"), turnState{Kind: turnStopped, Text: textStopped, Session: "s1", At: at})
+	h.agents = `{"agent":"claude","pane_id":"w1:p1"}`
+	writeJSONFile(pendingFactsFile("w1"), pendingFacts{Known: true, Unsure: true, PR: pendingPR{12, "merged", "", false}})
+	for want, items := range map[string][]pendingItem{textStopped: {{"pr", "Mergear"}}, "falta: Probar": {{"other", "Probar"}}} {
+		writeJSONFile(pendingFile("s1"), pendingList{At: at, Items: items})
+		publishStop("w1", "")
+		h.want(t, shown("w1", "stopped", want))
+	}
+}
+
+// A drain that takes the entry before the hook wrote the state waits for it.
+func TestDrainWaitsForTheState(t *testing.T) {
+	h, transcript, _ := pendingSetup(t)
+	askModelAs = func(string, string) string { return "<pending>\n[other] Probar\n</pending>" }
+	unlock, ok := lockTurns("w1")
+	if !ok {
+		t.Fatal("no lock")
+	}
+	s := turnState{Kind: turnStopped, Text: textStopped, Session: "s1", Transcript: transcript, At: time.Now().UnixNano()}
+	queuePending("w1:p1", s, "")
+	done := make(chan struct{})
+	go func() { runPendingDrain(); close(done) }()
+	for len(pendingQueued()) > 0 { // until the drain has it
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	writeJSONFile(turnFile("w1:p1"), s)
+	unlock()
+	<-done
+	h.agents = `{"agent":"claude","pane_id":"w1:p1"}`
+	h.want(t, shown("w1", "stopped", "falta: Probar"))
 }

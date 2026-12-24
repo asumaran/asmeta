@@ -108,7 +108,8 @@ type turnState struct {
 	Inferred bool `json:"inferred,omitempty"`
 	// Said is a hash of the message a plain stop ended with. A Stop hook can
 	// make the agent go on and stop again in the same turn: another stop, whose
-	// pending list is another one.
+	// pending list is another one. "" while the list is off: there it would
+	// only repeat a report.
 	Said string `json:"said,omitempty"`
 }
 
@@ -212,7 +213,7 @@ func (t turnState) next(p hookPayload, now time.Time) (turnState, bool) {
 	if p.PromptID != "" && p.PromptID != t.Prompt {
 		to.Prompt, to.PrevPrompt = p.PromptID, t.Prompt
 	}
-	if to.Kind == t.Kind && to.Text == t.Text && to.Prompt == t.Prompt && to.Inferred == t.Inferred && to.Said == t.Said &&
+	if to.Kind == t.Kind && to.Text == t.Text && to.Prompt == t.Prompt && to.Inferred == t.Inferred && (to.Said == "" || to.Said == t.Said) &&
 		to.Dialog == t.Dialog && to.DialogTool == t.DialogTool && to.DialogKey == t.DialogKey {
 		return t, false
 	}
@@ -321,7 +322,11 @@ func stopState(p hookPayload) turnState {
 	if len(p.SessionCrons) > 0 {
 		return turnState{Kind: turnWaiting, Text: stopText("espera: ", "cron "+p.SessionCrons[0].Prompt)}
 	}
-	return turnState{Kind: turnStopped, Text: textStopped, Said: inputKey([]byte(p.LastMessage))}
+	to := turnState{Kind: turnStopped, Text: textStopped}
+	if pendingOn() {
+		to.Said = inputKey([]byte(p.LastMessage))
+	}
+	return to
 }
 
 // neverEnds says whether a background shell is a server, a tunnel or a

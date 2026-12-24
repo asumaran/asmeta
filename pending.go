@@ -57,7 +57,7 @@ const (
 	// which are skipped, take most of it.
 	pendingTail = 16 << 20
 	pendingKeep = 30 * 24 * time.Hour
-	// pendingFresh is how old the cache's word on another PR may be.
+	// pendingFresh is how old the cache's word on a PR may be.
 	pendingFresh = time.Hour
 )
 
@@ -205,6 +205,11 @@ func drainPending(pane string) bool {
 		t := readTurn(pane)
 		return t.Kind == turnStopped && t.Session == e.Session && t.At == e.At
 	}
+	// The hook writes the entry and then the state it is about, both under the
+	// pane's lock: wait for it before judging the entry old.
+	if unlock, ok := lockTurns(paneWorkspace(pane)); ok {
+		unlock()
+	}
 	if e.At == 0 || !reSession.MatchString(e.Session) || !current() || !pendingOn() {
 		return true
 	}
@@ -232,15 +237,17 @@ func drainPending(pane string) bool {
 }
 
 // refreshForPending brings the PRs up to date and returns ws as it is now, with
-// its facts written; false when they are not known, and then no list can be
-// trusted. Every workspace is asked about, as in any other refresh: a query for
-// one would pass for a refresh of all (LastQueryStartedAt). For the same
-// reason the ones that changed are this run's to publish.
+// its facts written; false when they are not known (GitHub did not answer about
+// its PR just now), and then no list can be trusted. Every workspace is asked
+// about, as in any other refresh: a query for one would pass for a refresh of
+// all (LastQueryStartedAt). For the same reason the ones that changed are this
+// run's to publish.
 func refreshForPending(ws string) (*workspace, bool) {
 	list, err := workspaceList()
 	if err != nil {
 		return &workspace{id: ws}, false
 	}
+	asked := time.Now()
 	if changed := uniq(refreshPRsFor(locateAll(list), refreshAlways)); len(changed) > 0 {
 		if err := startPass(changed); err != nil {
 			logf("pass over %v: %v", changed, err)
@@ -249,7 +256,7 @@ func refreshForPending(ws string) (*workspace, bool) {
 	prs := loadSharedPRs()
 	w := collectWithPRs(list, ws, prs)
 	updatePendingFacts(w, prs)
-	return w, readPendingFacts(ws).Known
+	return w, prsChecked(w, prs, asked) && readPendingFacts(ws).Known
 }
 
 // startPass starts a regular run over some workspaces: their tokens, their
@@ -512,17 +519,23 @@ var (
 	rePendingTag = regexp.MustCompile(`(?s)<pending\s*/>|<pending>(.*?)</pending>`)
 	rePendingRow = regexp.MustCompile(`^(?:[-*•]\s+|\d+[.)]\s+)?(?:\[(\w+)\]\s*)?(.*)$`)
 	reNothing    = regexp.MustCompile(`(?i)^(nada|ning[uú]n|no (queda|falta|hay)|sin pendientes)`)
+	reWhether    = regexp.MustCompile(`(?i)\b(?:si|whether|if)\b`)
+	// asmeta never says that something can be merged or closed.
+	reClearance = regexp.MustCompile(`(?i)\blist[oa]s?\s+(?:para|a)\s+(?:el\s+|ser\s+|hacer\s+)?(?:merge|cerrar)|\bpuedes\s+(?:ya\s+)?(?:cerrar|mergear|hacer\s+merge)|\bse\s+pueden?\s+(?:ya\s+)?(?:cerrar|mergear)|\bpueden?\s+(?:cerrarse|mergearse)|\bready\s+(?:to|for)\s+(?:be\s+)?(?:merge|close)|\b(?:can|safe\s+to)\s+(?:now\s+)?(?:be\s+)?(?:merge|close)`)
 )
 
 // parsePending reads the model's answer: the last tag of it, so nothing said
 // outside becomes an item. false is no answer: without the tag, or with an
-// item that says there is none, nobody knows what is pending.
+// item that says there is none, nobody knows what is pending. An item that says
+// the work can be merged or closed is dropped, and a list of nothing else is no
+// answer either.
 func parsePending(answer string) ([]pendingItem, bool) {
 	all := rePendingTag.FindAllStringSubmatch(answer, -1)
 	if len(all) == 0 || strings.LastIndex(answer, "<pending") > strings.LastIndex(answer, all[len(all)-1][0]) {
 		return nil, false // no tag, or a later one cut short
 	}
 	var items []pendingItem
+	dropped := false
 	for _, line := range strings.Split(all[len(all)-1][1], "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
@@ -532,6 +545,10 @@ func parsePending(answer string) ([]pendingItem, bool) {
 		if text == "" || reNothing.MatchString(text) {
 			return nil, false
 		}
+		if at := reClearance.FindStringIndex(text); at != nil && !reWhether.MatchString(text[:at[0]]) {
+			dropped = true
+			continue
+		}
 		if label != "pr" && label != "ci" && label != "ticket" {
 			label = "other"
 		}
@@ -539,7 +556,7 @@ func parsePending(answer string) ([]pendingItem, bool) {
 			items = append(items, pendingItem{Label: label, Text: text})
 		}
 	}
-	return items, true
+	return items, len(items) > 0 || !dropped
 }
 
 // ---- what can be checked ----
@@ -556,13 +573,19 @@ func (p pendingPR) open() bool { return p.State == "open" || p.State == "draft" 
 
 // pendingFacts is what asmeta knows of a workspace's work on its own.
 type pendingFacts struct {
-	Known bool `json:"known"` // false: nobody collected them
+	// Known: the cache has a recent answer about the space's own PR. Without it
+	// no list shows.
+	Known bool `json:"known"`
+	// Unsure: another PR of the ticket may be open and nobody checked lately,
+	// so an empty list proves nothing.
+	Unsure bool `json:"unsure,omitempty"`
 	// AsOf is the last PR refresh they come from: a pass that loaded the cache
 	// earlier does not overwrite them.
 	AsOf       int64       `json:"as_of"`
 	Ticket     string      `json:"ticket,omitempty"`
 	PR         pendingPR   `json:"pr"`
 	Others     []pendingPR `json:"others,omitempty"` // more open PRs of the ticket
+	Done       []int       `json:"done,omitempty"`   // merged or closed PRs of the repo
 	TicketDone bool        `json:"ticket_done,omitempty"`
 }
 
@@ -570,26 +593,58 @@ func pendingPROf(p sharedPR) pendingPR {
 	return pendingPR{Number: p.Number, State: p.State, Checks: p.Checks, Conflict: p.Mergeable == "conflicting"}
 }
 
+// prsChecked says whether GitHub answered since a moment about every branch
+// whose PR is the space's: its own and its deliverable's. A space with no
+// GitHub repo, or on a branch whose PR is never looked up, has nothing to ask.
+func prsChecked(w *workspace, prs sharedPRs, since time.Time) bool {
+	if w.gone || w.keep {
+		return false
+	}
+	own, hasOwn := pairOf(w)
+	deliverable, hasDeliverable := deliverablePair(w)
+	return (!hasOwn || checkedSince(prs, own, since)) && (!hasDeliverable || checkedSince(prs, deliverable, since))
+}
+
+func checkedSince(prs sharedPRs, p prPair, since time.Time) bool {
+	_, checked, at := prs.branch(p.head, p.branch)
+	return checked && !at.Before(since)
+}
+
 // factsOf collects the facts of a collected workspace from the caches.
 func factsOf(w *workspace, prs sharedPRs) pendingFacts {
-	f := pendingFacts{Known: true, AsOf: max(0, prs.LastQueryStartedAt.UnixNano()), Ticket: w.ticket}
+	fresh := time.Now().Add(-pendingFresh)
+	f := pendingFacts{Known: prsChecked(w, prs, fresh), AsOf: max(0, prs.LastQueryStartedAt.UnixNano()), Ticket: w.ticket}
 	if p, ok := prs.pull(w.prURL); ok {
 		f.PR = pendingPROf(p)
 	}
 	f.TicketDone = w.ticketState == "done" || w.ticketState == "canc"
+	if repo, ok := pairIn(w, w.branch); ok {
+		for _, p := range prs.Pulls {
+			if strings.EqualFold(p.Repo, repo.base) && !pendingPROf(p).open() {
+				f.Done = append(f.Done, p.Number)
+			}
+		}
+		slices.Sort(f.Done)
+	}
 	if w.ticket == "" {
 		return f
 	}
 	urls, _, _ := linearRepoPRs(w)
 	for branch, b := range prs.Branches[strings.ToLower(githubSlug(w.path))] {
-		// A branch no space is on any more is not refreshed: what the cache says
-		// of its PR may be old.
-		if b.URL != nil && ticketBranchMatch(branch, w.ticket) && time.Since(b.CheckedAt) < pendingFresh {
+		if b.URL != nil && ticketBranchMatch(branch, w.ticket) {
 			urls = append(urls, *b.URL)
 		}
 	}
 	for _, u := range uniq(urls) {
-		if p, ok := prs.pull(u); ok && u != w.prURL && pendingPROf(p).open() {
+		p, ok := prs.pull(u)
+		switch {
+		case !ok:
+			f.Unsure = true // linked to the ticket, never read
+		case u == w.prURL || !pendingPROf(p).open():
+		case p.CheckedAt.Before(fresh):
+			// Its branch is no space's any more, so nothing refreshes it.
+			f.Unsure = true
+		default:
 			f.Others = append(f.Others, pendingPROf(p))
 		}
 	}
@@ -638,37 +693,65 @@ func republishPending(w *workspace, prs sharedPRs) {
 }
 
 var (
-	rePRNumber  = regexp.MustCompile(`(?i)(?:\bprs?\b[\s#-]*|\bpr|/pull/)(\d+)`)
-	reAnyNumber = regexp.MustCompile(`#(\d+)`)
+	// "PR 12", "pr#12", "PRs #12, #13 y 14", ".../pull/12"
+	rePRNumbers = regexp.MustCompile(`(?i)(?:\bprs?\b[\s#:-]*|\bpr|/pull/)\d+(?:(?:\s*[,/&+]\s*|\s+)(?:(?:y|e|and)\s+)?(?:(?:el\s+)?pr\s*)?#?\d+)*`)
+	reBareRef   = regexp.MustCompile(`#\d+`)
+	reNumber    = regexp.MustCompile(`\d+`)
+	rePRPlural  = regexp.MustCompile(`(?i)\bprs\b|\b(?:ambos|ambas)\b`)
+	// What a PR closes is an issue, and "repo#12" is a PR of another repo.
+	reIssueRef  = regexp.MustCompile(`(?i)\b(?:cierra|resuelve|closes|fixes|resolves|issue)\s*:?\s*#\d+`)
+	reOtherRepo = regexp.MustCompile(`(?i)[\w./-]+#\d+`)
+	rePRHash    = regexp.MustCompile(`(?i)^prs?#`)
 )
 
-func (i pendingItem) names(re *regexp.Regexp, n int) (some, all bool) {
-	named := re.FindAllStringSubmatch(i.Text, -1)
-	all = len(named) > 0
-	for _, m := range named {
-		same := m[1] == strconv.Itoa(n)
-		some, all = some || same, all && same
+// prNumbers are the PRs of this repo an item names. vague: it is also, or may
+// be, about others that cannot be told: another repo's, or several unnamed.
+func (i pendingItem) prNumbers() (numbers []int, vague bool) {
+	text := reOtherRepo.ReplaceAllStringFunc(i.Text, func(ref string) string {
+		if rePRHash.MatchString(ref) {
+			return ref
+		}
+		vague = true
+		return " "
+	})
+	text = reIssueRef.ReplaceAllString(text, " ")
+	refs := rePRNumbers.FindAllString(text, -1)
+	refs = append(refs, reBareRef.FindAllString(rePRNumbers.ReplaceAllString(text, " "), -1)...)
+	for _, ref := range refs {
+		for _, d := range reNumber.FindAllString(ref, -1) {
+			if n, err := strconv.Atoi(d); err == nil && !slices.Contains(numbers, n) {
+				numbers = append(numbers, n)
+			}
+		}
 	}
-	return some, all
+	return numbers, vague || (len(numbers) < 2 && rePRPlural.MatchString(text))
 }
 
-// about says whether an item is about PR n. The PRs it calls so decide, then
-// any "#N", which may be an issue; one that names nothing is about the space's
-// own PR.
+// about says whether an item is about PR n alone, the space's own: it names
+// only it, or none.
 func (i pendingItem) about(n int) bool {
-	if rePRNumber.MatchString(i.Text) {
-		_, all := i.names(rePRNumber, n)
-		return all
-	}
-	some, _ := i.names(reAnyNumber, n)
-	return some || !reAnyNumber.MatchString(i.Text)
+	numbers, vague := i.prNumbers()
+	return !vague && !slices.ContainsFunc(numbers, func(m int) bool { return m != n })
 }
 
-// mentions says whether an item names PR n in any way.
+// mentions says whether an item names PR n.
 func (i pendingItem) mentions(n int) bool {
-	pr, _ := i.names(rePRNumber, n)
-	any, _ := i.names(reAnyNumber, n)
-	return pr || any
+	numbers, _ := i.prNumbers()
+	return slices.Contains(numbers, n)
+}
+
+// settled says whether every PR an item is about is merged or closed.
+func (f pendingFacts) settled(i pendingItem) bool {
+	numbers, vague := i.prNumbers()
+	if len(numbers) == 0 {
+		numbers = []int{f.PR.Number}
+	}
+	return !vague && !slices.ContainsFunc(numbers, func(n int) bool {
+		if n == f.PR.Number {
+			return f.PR.State != "merged" && f.PR.State != "closed"
+		}
+		return !slices.Contains(f.Done, n)
+	})
 }
 
 // aboutTicket says whether an item is about the ticket: it names it, or none.
@@ -685,7 +768,6 @@ func (i pendingItem) aboutTicket(key string) bool {
 // goes, a failed CI and conflicts come first, open PRs nobody named are added.
 func (f pendingFacts) apply(items []pendingItem) []pendingItem {
 	var first, rest []pendingItem
-	merged := f.PR.State == "merged" || f.PR.State == "closed"
 	name := "pr#" + strconv.Itoa(f.PR.Number)
 	red := f.PR.open() && f.PR.Checks == "failure"
 	if red {
@@ -697,7 +779,7 @@ func (f pendingFacts) apply(items []pendingItem) []pendingItem {
 	listed := false
 	for _, i := range items {
 		switch {
-		case merged && (i.Label == "pr" || i.Label == "ci") && i.about(f.PR.Number):
+		case (i.Label == "pr" || i.Label == "ci") && f.settled(i):
 			continue
 		case red && i.Label == "ci" && i.about(f.PR.Number):
 			continue // said above
@@ -735,7 +817,11 @@ func stoppedText(ws string, t turnState) string {
 	if !f.Known {
 		return t.Text
 	}
-	return pendingText(f.apply(l.Items))
+	items := f.apply(l.Items)
+	if len(items) == 0 && f.Unsure {
+		return t.Text
+	}
+	return pendingText(items)
 }
 
 func pendingText(items []pendingItem) string {
