@@ -1,3 +1,7 @@
+## v0.15.0 (2026-12-29)
+
+* feat: refresh the ticket and PR caches of folders with no workspace (5f7b80e)
+
 ## v0.14.1 (2026-12-24)
 
 * fix(turn): write the stop reason in English (fde430c)
