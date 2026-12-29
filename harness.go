@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -249,6 +250,60 @@ func loadLineage() []lineageRecord {
 		})
 	}
 	return recs
+}
+
+var reTaskRefTicket = regexp.MustCompile(`^([A-Z][A-Z0-9]*-[0-9]+)(#|$)`)
+
+// checkoutTicket is the ticket of a checkout: the one its branch names, else
+// the one the aswork lineage records for that worktree. A main checkout or a
+// detached HEAD never takes a recorded one.
+func checkoutTicket(top, branch string) string {
+	if t := branchTicket(branch); t != "" {
+		return t
+	}
+	if branch == "" || branch == "main" || branch == "master" {
+		return ""
+	}
+	return lineageTicket(top)
+}
+
+// lineageTicket is the ticket of the records whose agent.worktree is dir: an
+// unfinished one over a finished one, then the latest launched. Refs that are
+// no ticket are ignored. Unlike harnessFor, a finished agent still counts:
+// the work it left in the worktree is still that ticket's.
+func lineageTicket(dir string) string {
+	dir = realPath(dir)
+	paths, _ := filepath.Glob(filepath.Join(lineageDir, "*.json"))
+	ticket, at, live := "", "", false
+	for _, path := range paths {
+		var rec struct {
+			Agent struct {
+				Worktree string `json:"worktree"`
+			} `json:"agent"`
+			Task struct {
+				Kind string `json:"kind"`
+				Ref  string `json:"ref"`
+			} `json:"task"`
+			State      string `json:"state"`
+			LaunchedAt string `json:"launched_at"`
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || json.Unmarshal(data, &rec) != nil {
+			continue
+		}
+		if rec.Task.Kind != "ticket" && rec.Task.Kind != "task" {
+			continue
+		}
+		m := reTaskRefTicket.FindStringSubmatch(rec.Task.Ref)
+		if m == nil || rec.Agent.Worktree == "" || realPath(rec.Agent.Worktree) != dir {
+			continue
+		}
+		l := rec.State != "finished"
+		if ticket == "" || (l && !live) || (l == live && rec.LaunchedAt > at) {
+			ticket, at, live = m[1], rec.LaunchedAt, l
+		}
+	}
+	return ticket
 }
 
 // realPath resolves symlinks so both sides of a match compare physical paths

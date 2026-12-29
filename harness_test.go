@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -151,4 +152,36 @@ func TestParseAgentListSessions(t *testing.T) {
 	if got := sessionFor("w1"); got != "4f2a9c1e-aaaa-bbbb" || shortSession(got) != "4f2a9c1e" {
 		t.Errorf("sessionFor = %q", got)
 	}
+}
+
+func TestCheckoutTicket(t *testing.T) {
+	dir := realPath(t.TempDir())
+	old := lineageDir
+	lineageDir = t.TempDir()
+	t.Cleanup(func() { lineageDir = old })
+	record := func(name, kind, ref, state, at string) {
+		data := fmt.Sprintf(`{"agent":{"worktree":%q},"task":{"kind":%q,"ref":%q},"state":%q,"launched_at":%q}`, dir, kind, ref, state, at)
+		if err := os.WriteFile(filepath.Join(lineageDir, name+".json"), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(branch, ticket string) {
+		t.Helper()
+		if got := checkoutTicket(dir, branch); got != ticket {
+			t.Fatalf("checkoutTicket(%q) = %q, want %q", branch, got, ticket)
+		}
+	}
+	want("claude/p0-fixes", "")
+	record("a", "ticket", "SYF2-1", "finished", "2026-01-03")
+	want("claude/p0-fixes", "SYF2-1")
+	record("b", "task", "SYF2-2#part", "running", "2026-01-01")
+	want("claude/p0-fixes", "SYF2-2")
+	record("c", "ticket", "SYF2-3", "running", "2026-01-02")
+	want("claude/p0-fixes", "SYF2-3")
+	record("d", "other", "SYF2-4", "running", "2026-01-09")
+	record("e", "task", "mcloud-cursorvm#vm2", "running", "2026-01-09")
+	want("claude/p0-fixes", "SYF2-3")
+	want("feature/SYF2-9", "SYF2-9")
+	want("main", "")
+	want("", "")
 }

@@ -87,6 +87,9 @@ from the bash prompt and keys (`promptVersion` 2).
 - `prlabel.go`: `prDisplay`, the `$pr` label and `$pr_state` of a cached PR
   (number, state or review decision, then conflicts and checks while open).
 - `ticketkey.go`: the ticket a branch names (`branchTicket`, `projectKeys`).
+  A checkout whose branch names none takes the one the aswork lineage records
+  for that worktree (`checkoutTicket`, `lineageTicket` in `harness.go`; Herdr
+  Desktop's `tokens.py` in the user's dotfiles mirrors the rule).
 - `ticketpr.go`: a ticket's PR on another branch (`ticketBranchMatch`,
   `ticketPair`, `ticketSearches`, `searchTicketPRs`).
 - `regroup.go`: the sidebar order (`regroupPlan`) and the
@@ -155,7 +158,8 @@ without a migration, or every descriptor is generated again.
   gh account (the pre-map behavior). The map's `default` answers for unlisted
   orgs; an org that resolves to no account also runs token-less. Tokens are
   resolved once per account per refresh, never cached across refreshes.
-- The ticket comes from the branch name (`ticketkey.go`, `branchTicket`): an
+- The ticket comes from the branch name, else from the lineage record of the
+  worktree (`checkoutTicket`). From the branch (`ticketkey.go`, `branchTicket`): an
   upper-case `KEY-123` as written, else a lower-case one (`coder/syf2-6278-...`)
   only when its project key is known, since `inbox-27` or `fix-123` have the
   same shape. Known keys: `ASMETA_TICKET_KEYS` (comma separated), every

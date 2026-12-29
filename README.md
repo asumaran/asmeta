@@ -13,7 +13,9 @@ the PR of that deliverable's branch, read from the task's `TASK.md`. Failing
 both, a Linear ticket shows the PR Linear links to it in the space's repo, and
 failing that a space with a ticket shows a PR of its repo opened from another branch
 that names the ticket (an agent's `coder/syf2-6373-...` for a space on
-`SYF2-6373`). Inside each repo,
+`SYF2-6373`). The ticket is the one the branch names;
+a branch with no key takes the one the aswork lineage records for that
+worktree. Inside each repo,
 linked worktrees are sorted by parent ticket, ticket and PR number, so the
 subtasks of one parent end up next to each other.
 

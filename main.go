@@ -367,7 +367,7 @@ func locate(list wsList, id string) *workspace {
 	}
 
 	w.branch = gitOut(w.path, "branch", "--show-current")
-	w.ticket = branchTicket(w.branch)
+	w.ticket = checkoutTicket(w.path, w.branch)
 	return w
 }
 

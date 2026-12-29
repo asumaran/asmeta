@@ -1,7 +1,7 @@
 package main
 
 // --folders: the caches of checkouts no workspace of the TUI may be open on.
-// Herdr Desktop's sidebar reads asmeta's caches (tickets, prs.json) by branch,
+// Herdr Desktop's sidebar reads asmeta's caches (tickets, prs.json),
 // and a worktree opened only there gets no herdr event, so it asks for them.
 
 import "strings"
@@ -15,7 +15,7 @@ func locateFolder(dir string) *workspace {
 	}
 	w := &workspace{path: top}
 	w.branch = gitOut(top, "branch", "--show-current")
-	w.ticket = branchTicket(w.branch)
+	w.ticket = checkoutTicket(top, w.branch)
 	return w
 }
 
