@@ -41,6 +41,10 @@ from the bash prompt and keys (`promptVersion` 2).
   and renamed always query; focus only when a branch is missing or older than
   the focus throttle; `--force` and `--prs` (the `refresh-prs` action asgoto
   invokes) always.
+- `folders.go`: `--folders <dir>...`, run by Herdr Desktop's sidebar (the user's
+  dotfiles): refreshes the stale ticket and PR caches of those checkouts, with
+  no workspace needed. The TUI's workspaces join the PR query and the ones that
+  changed are published, or their next refresh would see no change.
 - `ghaccounts.go`: the org→account map (`~/.config/gh-accounts`, override
   `GH_ACCOUNTS_MAP`; spec frozen with asreviewer): `loadGHAccounts` (absent =
   silent nil map, unreadable = logged once per refresh), `accountFor`, and

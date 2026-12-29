@@ -6,6 +6,8 @@
 //	--force                ignore the focus throttle
 //	--regen                drop the cached AI descriptor and generate it again
 //	--prs                  refresh the shared PR cache now and publish what changed
+//	--folders <dir>...     bring the ticket and PR caches of these checkouts up to date,
+//	                       whether or not a workspace is open on them (folders.go)
 //	--hook                 a Claude Code hook: its JSON on stdin (turn.go)
 //	--status               herdr's pane.agent_status_changed event (turn.go)
 //	--pending-drain        answer the queued stops (pending.go); the hook starts it
@@ -851,6 +853,13 @@ func run(argv []string) int {
 		claudeBin = findClaude()
 		return runPendingEval(argv[1:], os.Stdout)
 	}
+	if len(argv) > 0 && argv[0] == "--folders" {
+		loadSettings()
+		os.MkdirAll(stateDir, 0o755)
+		loadSecrets()
+		defer releaseLock()
+		return runFolders(argv[1:])
+	}
 	all, force, regen, prsOnly := false, false, false, false
 	var ids []string
 	for _, arg := range argv {
@@ -952,6 +961,19 @@ func run(argv []string) int {
 		return 0
 	}
 
+	publishAll(list, ids, regen)
+	switch event {
+	case "workspace.focused", "workspace.renamed":
+	default:
+		regroup()
+	}
+	drainQueue()
+	return 0
+}
+
+// publishAll publishes the workspaces named from the caches, and queues the
+// descriptors they lack.
+func publishAll(list wsList, ids []string, regen bool) {
 	prs := loadSharedPRs()
 	for _, id := range ids {
 		w := collectWithPRs(list, id, prs)
@@ -966,13 +988,6 @@ func run(argv []string) int {
 			enqueue(id)
 		}
 	}
-	switch event {
-	case "workspace.focused", "workspace.renamed":
-	default:
-		regroup()
-	}
-	drainQueue()
-	return 0
 }
 
 // stopTargets are the workspaces whose $stop this run refreshes.
