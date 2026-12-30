@@ -1,3 +1,7 @@
+## v0.15.1 (2026-12-29)
+
+* fix(harness): take a checkout's ticket from the lineage record (132a8d2)
+
 ## v0.15.0 (2026-12-29)
 
 * feat: refresh the ticket and PR caches of folders with no workspace (5f7b80e)
