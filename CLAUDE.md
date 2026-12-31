@@ -44,7 +44,14 @@ from the bash prompt and keys (`promptVersion` 2).
 - `folders.go`: `--folders <dir>...`, run by Herdr Desktop's sidebar (the user's
   dotfiles): refreshes the stale ticket and PR caches of those checkouts, with
   no workspace needed. The TUI's workspaces join the PR query and the ones that
-  changed are published, or their next refresh would see no change.
+  changed are published, or their next refresh would see no change. Each
+  linked worktree then gets its descriptor (`describeFolder`), with the prompt,
+  key and cache of the TUI, in `folders/<hex>.json`: `{path, branch, desc,
+  ticket}`, `<hex>` being the sha256 of what `git rev-parse --show-toplevel`
+  prints, without the newline. The dotfiles' `tokens.py` reads that file: the
+  name and the fields are a contract. With the generation lock taken nothing is
+  written and the next run tries again; an empty `desc` never replaces one of
+  the same branch. No folder is published or renamed.
 - `ghaccounts.go`: the org→account map (`~/.config/gh-accounts`, override
   `GH_ACCOUNTS_MAP`; spec frozen with asreviewer): `loadGHAccounts` (absent =
   silent nil map, unreadable = logged once per refresh), `accountFor`, and
@@ -119,7 +126,8 @@ asmeta gave a space it controls, given back when it stops controlling it),
 each pane's agent), `pending-queue/<pane id>.json`, `pending/<session id>.json`,
 `pending-facts/<workspace id>.json` and `pending.flock` (the pending list),
 `ai.flock`, `prs.json` and `prs.lock` (the shared PR cache), `urls/` (Jira
-browse URL per ticket), `linear/<KEY>.json` (a Linear ticket: title, url,
+browse URL per ticket), `folders/<hex>.json` (a linked
+worktree's descriptor, for Herdr Desktop), `linear/<KEY>.json` (a Linear ticket: title, url,
 state, state type, parent, PR URLs; `found: false` for a key Linear does not
 know). The layout is the bash plugin's; do not rename files
 without a migration, or every descriptor is generated again.

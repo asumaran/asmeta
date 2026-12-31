@@ -6,8 +6,9 @@
 //	--force                ignore the focus throttle
 //	--regen                drop the cached AI descriptor and generate it again
 //	--prs                  refresh the shared PR cache now and publish what changed
-//	--folders <dir>...     bring the ticket and PR caches of these checkouts up to date,
-//	                       whether or not a workspace is open on them (folders.go)
+//	--folders <dir>...     bring the ticket and PR caches of these checkouts up to date
+//	                       and keep a descriptor file per linked worktree, whether or
+//	                       not a workspace is open on them (folders.go)
 //	--hook                 a Claude Code hook: its JSON on stdin (turn.go)
 //	--status               herdr's pane.agent_status_changed event (turn.go)
 //	--pending-drain        answer the queued stops (pending.go); the hook starts it
@@ -284,9 +285,16 @@ func collect(list wsList, id string) *workspace {
 // collectWithPRs is collect using an already-loaded shared PR cache.
 func collectWithPRs(list wsList, id string, prs sharedPRs) *workspace {
 	w := locateWithSession(list, id)
+	resolveWork(w, prs)
+	return w
+}
+
+// resolveWork fills what a located checkout is about: its harness IDs and
+// task, its PR from the shared cache, its ticket from Linear or Jira.
+func resolveWork(w *workspace, prs sharedPRs) {
 	w.harness, w.harnessRef = harnessFor(w.id, orDefault(w.path, w.cwd))
 	if w.path == "" {
-		return w
+		return
 	}
 	w.taskTitle = taskTitleForRef(w.harnessRef)
 	resolvePR(w, prs)
@@ -316,7 +324,6 @@ func collectWithPRs(list wsList, id string, prs sharedPRs) *workspace {
 		w.ticketState, w.ticketStateName, w.ticketPriority = jiraState(w.ticket)
 		w.ticketURL = jiraURL(w.ticket)
 	}
-	return w
 }
 
 // locate finds a workspace's checkout, branch and ticket. Everything runs
@@ -347,10 +354,7 @@ func locate(list wsList, id string) *workspace {
 			w.cwd = cwd
 			if top := gitOut(cwd, "rev-parse", "--show-toplevel"); top != "" {
 				w.path = top
-				gitDir := gitOut(top, "rev-parse", "--absolute-git-dir")
-				if gitDir != "" && gitDir != commonDir(top) {
-					w.linked = true
-				}
+				w.linked = linkedCheckout(top)
 			}
 		}
 	}
@@ -377,6 +381,13 @@ func locateWithSession(list wsList, id string) *workspace {
 	w := locate(list, id)
 	w.sessionID = sessionFor(id)
 	return w
+}
+
+// linkedCheckout says whether top is a linked worktree: its git dir is not
+// the repo's common one.
+func linkedCheckout(top string) bool {
+	gitDir := gitOut(top, "rev-parse", "--absolute-git-dir")
+	return gitDir != "" && gitDir != commonDir(top)
 }
 
 // commonDir is the physical path of the checkout's common git dir.

@@ -112,6 +112,14 @@ with the ticket and PR recovered from local files when missing). The last
 published set of each space is also in `published/<workspace id>.json` of the
 plugin's state directory, for other tools to read.
 
+`asmeta --folders <dir>...` is for checkouts no workspace is open on: it
+refreshes the tickets and PRs of those directories and writes the descriptor of
+each linked worktree to `folders/<hex>.json` in the state directory, as
+`{"path", "branch", "desc", "ticket"}`. `<hex>` is the SHA-256 of the path
+`git rev-parse --show-toplevel` prints. `desc` is empty while there is nothing
+to sum up or the model failed, and is about `branch`: ignore it when the
+checkout is on another one.
+
 ## Jira
 
 Parent tickets and summaries come from Jira, using the stacks in
