@@ -146,11 +146,21 @@ func TestFolderDescriptor(t *testing.T) {
 func TestFolderDescriptorTicket(t *testing.T) {
 	repo, _, _ := folderSetup(t, tagged)
 	tree := linkedWorktree(t, repo, "syf2-12-thing")
-	w := locateFolder(tree)
-	w.jiraSummary = "A title"
-	describeFolder(w)
+	for _, dir := range []string{"parents", "descriptions", "states"} {
+		writeText(filepath.Join(stateDir, dir, "SYF2-12"), "")
+	}
+	writeText(filepath.Join(stateDir, "summaries", "SYF2-12"), "The ticket's title")
+	oldTTL, oldStateTTL := jiraTTL, jiraStateTTL
+	jiraTTL, jiraStateTTL = 600, 600
+	t.Cleanup(func() { jiraTTL, jiraStateTTL = oldTTL, oldStateTTL })
+	ask, prompt := askModel, ""
+	askModel = func(p string) string { prompt = p; return ask(p) }
+	runFolders([]string{tree})
 	if rec, _ := readFolder(t, tree); rec.Ticket != "SYF2-12" || rec.Desc != "Una cosa corta" {
 		t.Errorf("record = %+v", rec)
+	}
+	if !strings.Contains(prompt, "The ticket's title") {
+		t.Errorf("the ticket's title is in the prompt:\n%s", prompt)
 	}
 }
 
@@ -211,9 +221,12 @@ func TestFolderDescriptorSharedWithWorkspace(t *testing.T) {
 	list := `{"result":{"workspaces":[{"workspace_id":"w1","label":"b","worktree":{"checkout_path":"` + tree + `","is_linked_worktree":true}}]}}`
 	herdrScript(t, `case "$1 $2" in
 "workspace list") echo '`+list+`' ;;
+"agent list") echo '{"result":{"agents":[{"name":"wk_1","agent":"claude","workspace_id":"w1"}]}}' ;;
 *) echo '{"result":{}}' ;;
 esac`)
-	lineageRecords = []lineageRecord{{name: "wk_1", ref: "KEY-1#a", workspaceID: "w1", worktree: tree}}
+	writeText(filepath.Join(lineageDir, "wk_1.json"),
+		`{"agent":{"name":"wk_1","workspace_id":"w1","worktree":"`+tree+`"},"task":{"ref":"KEY-1#a"},"launched_at":"2026-12-31T10:00:00Z"}`)
+	liveAgentsRead = false
 	oldWork := workDir
 	workDir = t.TempDir()
 	t.Cleanup(func() { workDir = oldWork })
@@ -239,5 +252,77 @@ esac`)
 	readJSONFile(publishedCache("w1"), &tokens)
 	if tokens["desc"] != "Una cosa corta" {
 		t.Errorf("the queued workspace is published with it: %v", tokens)
+	}
+	if rec, _ := readFolder(t, tree); rec.Desc != "Una cosa corta" {
+		t.Errorf("the folder has its record: %+v", rec)
+	}
+}
+
+// The PR of the deliverable the lineage names is found for a folder too, by
+// the repo's main checkout, with no workspace to say which one that is.
+func TestFolderDescriptorDeliverablePR(t *testing.T) {
+	repo, _, _ := folderSetup(t, tagged)
+	tree := linkedWorktree(t, repo, "task-branch")
+	oldWork := workDir
+	workDir = t.TempDir()
+	t.Cleanup(func() { workDir = oldWork })
+	writeText(filepath.Join(workDir, "KEY-1", "TASK.md"),
+		"---\nkey: KEY-1\ndeliverables:\n  - id: a\n    repo: "+repo+"\n    branch: feat/x\n    pr: none\n---")
+	writeText(filepath.Join(lineageDir, "wk_1.json"),
+		`{"agent":{"name":"wk_1","worktree":"`+tree+`"},"task":{"ref":"KEY-1#a"}}`)
+	ask, prompt := askModel, ""
+	askModel = func(p string) string { prompt = p; return ask(p) }
+	runFolders([]string{tree})
+	if !strings.Contains(prompt, "PR title: feat: x") {
+		t.Errorf("the deliverable's PR is in the prompt:\n%s", prompt)
+	}
+}
+
+// A checkout that changes branch while the model answers keeps the record a
+// later run wrote.
+func TestFolderDescriptorBranchSwitched(t *testing.T) {
+	_, tree, _ := folderSetup(t, tagged)
+	newer := folderRecord{Path: tree, Branch: "feat/z", Desc: "La rama nueva"}
+	askModel = func(string) string {
+		if out, err := exec.Command("git", "-C", tree, "checkout", "-q", "-b", "feat/z").CombinedOutput(); err != nil {
+			t.Fatalf("git checkout: %v %s", err, out)
+		}
+		writeJSONFile(folderFile(tree), newer)
+		return tagged()
+	}
+	runFolders([]string{tree})
+	if rec, _ := readFolder(t, tree); rec != newer {
+		t.Errorf("record = %+v", rec)
+	}
+}
+
+// Nothing to sum up: an empty record, or the branch's previous descriptor
+// with the ticket of now.
+func TestFolderDescriptorNoKey(t *testing.T) {
+	repo, _, calls := folderSetup(t, tagged)
+	tree := linkedWorktree(t, repo, "plain")
+	runFolders([]string{tree})
+	if rec, ok := readFolder(t, tree); !ok || rec != (folderRecord{Path: tree, Branch: "plain"}) {
+		t.Errorf("record = %+v %v", rec, ok)
+	}
+	writeJSONFile(folderFile(tree), folderRecord{Path: tree, Branch: "plain", Desc: "Lo de antes", Ticket: "OLD-1"})
+	runFolders([]string{tree})
+	if rec, _ := readFolder(t, tree); rec != (folderRecord{Path: tree, Branch: "plain", Desc: "Lo de antes"}) {
+		t.Errorf("record = %+v", rec)
+	}
+	if *calls != 0 {
+		t.Errorf("%d calls", *calls)
+	}
+}
+
+// Without herdr nothing can be published: what the hooks queued stays.
+func TestFoldersKeepQueueWithoutHerdr(t *testing.T) {
+	_, tree, _ := folderSetup(t, tagged)
+	enqueue("w1")
+	enqueue("w2")
+	runFolders([]string{tree})
+	left, _ := os.ReadDir(filepath.Join(stateDir, "queue"))
+	if len(left) != 2 {
+		t.Errorf("%d workspaces queued, want 2", len(left))
 	}
 }

@@ -117,8 +117,8 @@ refreshes the tickets and PRs of those directories and writes the descriptor of
 each linked worktree to `folders/<hex>.json` in the state directory, as
 `{"path", "branch", "desc", "ticket"}`. `<hex>` is the SHA-256 of the path
 `git rev-parse --show-toplevel` prints. `desc` is empty while there is nothing
-to sum up or the model failed, and is about `branch`: ignore it when the
-checkout is on another one.
+to sum up or the model failed, unless the same branch already had one, which
+stays. It is about `branch`: ignore it when the checkout is on another one.
 
 ## Jira
 

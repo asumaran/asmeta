@@ -346,7 +346,11 @@ func drainQueue() {
 			os.Remove(filepath.Join(stateDir, "queue", id))
 			list, err := workspaceList()
 			if err != nil {
-				continue
+				// herdr is away (--folders runs without it): the entry
+				// waits for a run that can publish it.
+				enqueue(id)
+				releaseLock()
+				return
 			}
 			w := collect(list, id)
 			p := planAI(w)

@@ -76,6 +76,12 @@ func ensureAgents() {
 	}
 }
 
+// forgetAgents makes the next lookup read the agents and the lineage records
+// again, for a run whose model calls outlive what it read at the start.
+func forgetAgents() {
+	liveAgentsRead, lineageRecords = false, nil
+}
+
 // sessionFor is the Claude session id (a UUID) of the workspace's claude
 // agent, the one with the latest state change when there are several; ""
 // when it has none or herdr could not be read.

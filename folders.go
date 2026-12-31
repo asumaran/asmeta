@@ -40,15 +40,31 @@ func locateFolder(dir string) *workspace {
 	w.branch = gitOut(top, "branch", "--show-current")
 	w.ticket = checkoutTicket(top, w.branch)
 	w.linked = linkedCheckout(top)
+	w.repoRoot = filepath.Dir(commonDir(top))
 	return w
+}
+
+// adoptWorkspace gives a folder the id and repo root of the workspace open on
+// it, if any. A lineage record names its workspace, not only its checkout:
+// with the id, the task title and the deliverable's PR, and so the
+// descriptor, are the same on both sides.
+func adoptWorkspace(w *workspace, open []*workspace) {
+	for _, o := range open {
+		if samePath(o.path, w.path) {
+			w.id, w.repoRoot = o.id, o.repoRoot
+			return
+		}
+	}
 }
 
 // describeFolder writes the record of a linked worktree, generating its
 // descriptor when it is not cached. It writes nothing while another process
-// generates (the next run tries again), and an empty descriptor never
-// replaces one of the same branch.
+// generates, or when the checkout left the branch meanwhile: a run started
+// since may have written the right record already. The next run tries again.
+// An empty descriptor never replaces one of the same branch.
 func describeFolder(w *workspace) {
-	if !w.linked {
+	moved := func() bool { return gitOut(w.path, "branch", "--show-current") != w.branch }
+	if !w.linked || moved() {
 		return
 	}
 	p := planAI(w)
@@ -61,6 +77,9 @@ func describeFolder(w *workspace) {
 			generate(w, p)
 		}
 		releaseLock()
+		if moved() {
+			return
+		}
 	}
 	rec := folderRecord{Path: w.path, Branch: w.branch, Ticket: w.ticket}
 	if p.key != "" && aiCached(p.key) {
@@ -71,7 +90,7 @@ func describeFolder(w *workspace) {
 		var old folderRecord
 		readJSONFile(file, &old)
 		if old.Desc != "" && old.Branch == w.branch {
-			return
+			rec.Desc = old.Desc
 		}
 	}
 	writeJSONFile(file, rec)
@@ -98,6 +117,10 @@ func runFolders(dirs []string) int {
 		list = wsList{panes: &paneCache{}}
 	}
 	open := locateAll(list)
+	for _, w := range ws {
+		adoptWorkspace(w, open)
+		_, w.harnessRef = harnessFor(w.id, w.path)
+	}
 	located := append(open, ws...)
 	changed := refreshLinear(located, false)
 	changed = append(changed, refreshPRsFor(located, refreshIfStale)...)
@@ -111,20 +134,16 @@ func runFolders(dirs []string) int {
 		publishAll(list, ids, false)
 	}
 	prs := loadSharedPRs()
+	// Every ticket first: the model calls below may take minutes.
 	for _, w := range ws {
-		// A lineage record names its workspace, not only its checkout: with the
-		// id of the one open here, the task title, and so the descriptor, are
-		// the same on both sides.
-		for _, o := range open {
-			if o.path != "" && realPath(o.path) == realPath(w.path) {
-				w.id = o.id
-				break
-			}
-		}
 		resolveWork(w, prs)
+	}
+	for _, w := range ws {
 		describeFolder(w)
 	}
-	// Always: a hook that found the lock taken left its workspace queued.
+	// Always: a hook that found the lock taken left its workspace queued. Its
+	// agent may have started after this run read the agents.
+	forgetAgents()
 	drainQueue()
 	return 0
 }
