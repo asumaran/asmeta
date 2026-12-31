@@ -1,3 +1,8 @@
+## v0.16.0 (2026-12-31)
+
+* fix(folders): match the TUI's descriptor and survive slow or lone runs (22c372b)
+* feat(folders): keep a descriptor per linked worktree (699cee3)
+
 ## v0.15.1 (2026-12-29)
 
 * fix(harness): take a checkout's ticket from the lineage record (132a8d2)
