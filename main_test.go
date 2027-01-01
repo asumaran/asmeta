@@ -210,7 +210,7 @@ func TestTokensForAndReportArgs(t *testing.T) {
 		" --token session=4f2a9c1e --token session_id=4f2a9c1e-1111-2222-3333-444455556666 --clear-token gone" +
 		" --token sep=" + strings.TrimSpace(strings.Repeat("· ", 20)) +
 		" --token pr_num=pr#12 --token pr_status=draft --clear-token pr_checks" +
-		" --clear-token ticket_state_linear --clear-token ticket_state_jira"
+		" --clear-token ticket_state_linear --clear-token ticket_state_jira --clear-token coder"
 	if args != wantArgs {
 		t.Errorf("args =\n%s\nwant\n%s", args, wantArgs)
 	}
@@ -256,7 +256,7 @@ func TestTokensForAndReportArgs(t *testing.T) {
 		" --clear-token pr --clear-token pr_state --clear-token pr_url --clear-token ref"+
 		" --clear-token harness --clear-token harness_ref --clear-token session --clear-token session_id --clear-token gone --clear-token sep"+
 		" --clear-token pr_num --clear-token pr_status --clear-token pr_checks"+
-		" --clear-token ticket_state_linear --clear-token ticket_state_jira" {
+		" --clear-token ticket_state_linear --clear-token ticket_state_jira --clear-token coder" {
 		t.Errorf("no checkout: %s", got)
 	}
 

@@ -8,7 +8,7 @@ Guidance for working in this repository.
 startup, `workspace.created`, `worktree.opened`, `workspace.focused`,
 `workspace.renamed`, `pane.agent_status_changed`) and actions, Claude Code runs
 it from its own hooks (`asmeta --hook`), and it reports Space sidebar tokens for each
-workspace (`$title`, `$desc`, `$ticket`, `$ticket_state`, `$ticket_state_name`, `$ticket_state_linear`, `$ticket_state_jira`, `$ticket_priority`, `$ticket_url`, `$sep`, `$pr_num`, `$pr_status`, `$pr_checks`,
+workspace (`$title`, `$desc`, `$ticket`, `$ticket_state`, `$ticket_state_name`, `$ticket_state_linear`, `$ticket_state_jira`, `$ticket_priority`, `$ticket_url`, `$sep`, `$pr_num`, `$pr_status`, `$pr_checks`, `$coder`,
 `$parent`, `$pr`, `$pr_state`, `$pr_url`, `$ref`, `$harness`, `$harness_ref`,
 `$session`, `$session_id`, `$gone`, `$stop`, `$stop_kind`), then sorts each repo's linked worktrees by parent ticket, ticket and
 PR. It is part of the `as` family of herdr plugins (asgoto, asgotopr,
@@ -93,6 +93,8 @@ from the bash prompt and keys (`promptVersion` 2).
   earliest Claude Code session (`projects/` of every `~/.claude*`).
 - `prlabel.go`: `prDisplay`, the `$pr` label and `$pr_state` of a cached PR
   (number, state or review decision, then conflicts and checks while open).
+- `coder.go`: `$coder`, the mark of the Coder bot's work (`coderBranch`,
+  `coderMark`).
 - `ticketkey.go`: the ticket a branch names (`branchTicket`, `projectKeys`).
   A checkout whose branch names none takes the one the aswork lineage records
   for that worktree (`checkoutTicket`, `lineageTicket` in `harness.go`; Herdr
@@ -211,6 +213,13 @@ without a migration, or every descriptor is generated again.
   for a ticket of that tracker and are empty otherwise: herdr takes at most 16
   color rules per token, and status names are per tracker (and per Jira
   site), so the sidebar shows those two, each with its own rules.
+- `$coder` marks a space with a ticket when its own branch or the head of the
+  PR it shows ends in `-coder` (any case), so a local branch with no PR of its
+  own that shows the Coder's PR is marked, and one with its own PR is not. The
+  PR's author is not asked: it would add a field to the shared `prshare.go`
+  (and its copies), every Coder PR already has the suffix, and the branch
+  tells before any PR is read. `ASMETA_CODER_MARK` replaces the glyph, ""
+  turns it off.
 - `$pr_url` follows `$pr`: a main checkout with a merged or closed PR clears
   both. A gone space keeps `$ticket_url` and `$pr_url` with the rest, and
   clears `$session`/`$session_id`.

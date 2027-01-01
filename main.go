@@ -33,6 +33,8 @@
 // naming this workspace, empty outside the harness).
 // $pr_num, $pr_status and $pr_checks are $pr in parts ("pr#12", "draft",
 // "conflicts, ci failed"; prlabel.go), so the sidebar can color each.
+// $coder is a robot glyph on a space with a ticket whose branch, or the PR it
+// shows, is the Coder bot's (coder.go); empty elsewhere.
 // $stop and $stop_kind say why the space's Claude agent stopped, or that it is
 // working; they have their own entries, source and state (turn.go).
 // $sep is a dotted rule ("· · ·") on linked worktrees only, for a closing row.
@@ -255,6 +257,7 @@ type workspace struct {
 	prTitle         string
 	prBase          string
 	prURL           string
+	prHead          string // the PR's head branch, which may be another than the space's
 	jiraSummary     string // the ticket's title, from Jira or Linear
 	jiraDesc        string
 	ticketState     string // the short code of the ticket's state (linearAbbrev, jiraAbbrev)
@@ -461,6 +464,7 @@ func applyPR(w *workspace, pr sharedPR, url string) {
 	w.prNum = strconv.Itoa(pr.Number)
 	w.prLabel, w.prState = prDisplay(pr)
 	w.prBase = chomp(pr.Base)
+	w.prHead = pr.Head
 	w.prTitle = chomp(pr.Title)
 }
 
@@ -499,7 +503,7 @@ func describe(s string) string {
 
 // tokenNames is the order tokens are reported in. A token whose value is ""
 // is cleared; title is always set.
-var tokenNames = []string{"title", "desc", "ticket", "ticket_state", "ticket_state_name", "ticket_priority", "ticket_url", "parent", "pr", "pr_state", "pr_url", "ref", "harness", "harness_ref", "session", "session_id", "gone", "sep", "pr_num", "pr_status", "pr_checks", "ticket_state_linear", "ticket_state_jira"}
+var tokenNames = []string{"title", "desc", "ticket", "ticket_state", "ticket_state_name", "ticket_priority", "ticket_url", "parent", "pr", "pr_state", "pr_url", "ref", "harness", "harness_ref", "session", "session_id", "gone", "sep", "pr_num", "pr_status", "pr_checks", "ticket_state_linear", "ticket_state_jira", "coder"}
 
 // tokensFor is the token set a workspace publishes, with the cached
 // descriptor of p. A missing name reads as "".
@@ -575,6 +579,12 @@ func tokensBase(w *workspace, p aiPlan) map[string]string {
 	case "jira":
 		stateJira = ticketStateName
 	}
+	// The mark goes with the ticket and follows the PR shown, which may be the
+	// Coder's while the space sits on a local branch.
+	coder := ""
+	if ticket != "" && (coderBranch(w.branch) || pr != "" && coderBranch(w.prHead)) {
+		coder = coderMark()
+	}
 	sep := ""
 	if w.linked {
 		sep = separator()
@@ -583,7 +593,7 @@ func tokensBase(w *workspace, p aiPlan) map[string]string {
 		"sep":   sep,
 		"title": title, "desc": desc, "ticket": ticket, "ticket_state": ticketState, "ticket_state_name": ticketStateName, "ticket_priority": ticketPriority,
 		"ticket_state_linear": stateLinear, "ticket_state_jira": stateJira,
-		"ticket_url": w.ticketURL, "parent": parent,
+		"ticket_url": w.ticketURL, "parent": parent, "coder": coder,
 		"pr": pr, "pr_state": prState, "pr_url": prURL,
 		"harness": w.harness, "harness_ref": w.harnessRef,
 		"session": shortSession(w.sessionID), "session_id": w.sessionID,
