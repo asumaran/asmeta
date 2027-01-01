@@ -45,6 +45,7 @@ func TestCoderToken(t *testing.T) {
 	}{
 		{"a local branch showing the Coder's PR", space(true, "SYF2-1", "SYF2-1", open("syf2-1-coder")), robot},
 		{"the Coder's branch with no PR", space(true, "syf2-1-coder", "SYF2-1", nil), robot},
+		{"the Coder's branch showing a local PR", space(true, "syf2-1-coder", "SYF2-1", open("SYF2-1")), robot},
 		{"no ticket", space(true, "x-coder", "", nil), ""},
 		{"no ticket, with the Coder's PR", space(true, "x-coder", "", open("x-coder")), ""},
 		{"a local branch with its own PR", space(true, "SYF2-1", "SYF2-1", open("SYF2-1")), ""},

@@ -579,8 +579,8 @@ func tokensBase(w *workspace, p aiPlan) map[string]string {
 	case "jira":
 		stateJira = ticketStateName
 	}
-	// The mark goes with the ticket and follows the PR shown, which may be the
-	// Coder's while the space sits on a local branch.
+	// The mark goes with the ticket. Either signal is enough: the space's own
+	// branch, or the PR shown, which may be the Coder's on a local branch.
 	coder := ""
 	if ticket != "" && (coderBranch(w.branch) || pr != "" && coderBranch(w.prHead)) {
 		coder = coderMark()
