@@ -663,6 +663,9 @@ func TestDesktopHookLegacyID(t *testing.T) {
 	t.Setenv("HERDR_BIN_PATH", "/usr/bin/true")
 	t.Setenv("HERDR_PANE_ID", "desktop-probe:p1")
 	run1("UserPromptSubmit", "")
+	if got := readTurn("desktop-probe:p1"); got.Kind != turnWorking {
+		t.Errorf("under the made-up id: %+v", got)
+	}
 	t.Setenv("HERDR_PANE_ID", "hc:probe")
 	run1("Stop", "")
 	if got := readTurn("desktop-probe:p1"); got.Kind != turnStopped {
