@@ -1,3 +1,8 @@
+## v0.17.0 (2027-01-02)
+
+* test(tokens): pin that the Coder's own branch is enough for the mark (52b0555)
+* feat(tokens): mark the Coder bot's work with $coder (b2a37b8)
+
 ## v0.16.0 (2026-12-31)
 
 * fix(folders): match the TUI's descriptor and survive slow or lone runs (22c372b)
