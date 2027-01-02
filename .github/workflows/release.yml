@@ -48,7 +48,10 @@ jobs:
         run: |
           set -eu
           name="${GITHUB_REPOSITORY#*/}"
-          platforms="$(sed -n 's/^platforms = //p' herdr-plugin.toml)"
+          platforms="macos linux" # without a manifest (a standalone tool)
+          if [ -f herdr-plugin.toml ]; then
+            platforms="$(sed -n 's/^platforms = //p' herdr-plugin.toml)"
+          fi
           targets=""
           case "$platforms" in *macos*) targets="$targets darwin/arm64 darwin/amd64" ;; esac
           case "$platforms" in *linux*) targets="$targets linux/amd64 linux/arm64" ;; esac
