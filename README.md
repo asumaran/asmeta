@@ -1,7 +1,9 @@
 # asmeta
 
-A herdr plugin with no pane: it fills the Space sidebar with what each
-workspace is about. Each space gets two rows: the descriptor on top, then
+A command line tool with no screen of its own: it works out what each checkout
+or herdr workspace is about, and why its Claude Code session stopped, for a
+sidebar to show. Herdr Desktop's reads the files it writes; in herdr's terminal
+UI it fills the Space rows. There each space gets two rows: the descriptor on top, then
 the ticket (and the state code of a Linear one, `prog`), the PR
 with its state, the Claude session of the space and the parent ticket. The PR
 reads `pr#123`, then its state (`draft`, `merged`, `closed`; for an open PR
@@ -35,24 +37,38 @@ ticket (or the task links to a GitHub issue), the ticket styled like any other.
 
 ## Install
 
-Requires herdr >= 0.9.0 on macOS or Linux and the GitHub CLI (`gh`) for the
-PR. `claude` is optional (the AI descriptor).
+Runs on macOS and Linux. It needs `git` and, for the PRs, the GitHub CLI
+(`gh`). `claude` is optional (the AI descriptor), and so is herdr.
+
+Every release has one binary per platform, `asmeta-<darwin|linux>-<arm64|amd64>`:
 
 ```bash
-herdr plugin install asumaran/asmeta
+mkdir -p ~/.local/bin
+curl -fL -o ~/.local/bin/asmeta \
+  https://github.com/asumaran/asmeta/releases/latest/download/asmeta-darwin-arm64
+chmod +x ~/.local/bin/asmeta
 ```
 
-The install downloads the prebuilt binary of the release that matches the
-manifest's version. Where there is none, it builds from source, which needs
-Go. `ASMETA_BUILD_FROM_SOURCE=1` always builds from source.
+With Go, `go install github.com/asumaran/asmeta@latest` does the same. In a
+checkout, `scripts/fetch-binary.sh` leaves the binary in `./asmeta`: it
+downloads the release on top of `CHANGELOG.md`, or builds from source where
+there is none (`ASMETA_BUILD_FROM_SOURCE=1` always builds).
 
-The plugin runs by itself: when the server starts, when a workspace is created,
-opened or renamed, and on focus (at most once every two minutes per
-workspace). It also adds four actions: refresh this workspace, refresh all,
-refresh pull requests, and regenerate the descriptor.
+Nothing runs by itself. Two entries feed Herdr Desktop:
+
+- `asmeta --hook`, as an async command hook of Claude Code, keeps why each
+  session stopped (see `$stop` below).
+- `asmeta --folders <dir>...` keeps the tickets, PRs and descriptors of those
+  checkouts (below).
+
+The Space tokens are for the sidebar of herdr's terminal UI: `asmeta --all`
+publishes them for every workspace of the running server and
+`asmeta <workspace id>` for one. asmeta used to be a herdr plugin that did this on
+herdr's events; it no longer is one.
 
 PRs are looked up for every workspace at once, in one GitHub query per
-refresh, and kept in `prs.json` in the plugin's state directory. asgoto,
+refresh, and kept in `prs.json` in the state directory
+(`~/.local/state/herdr/plugins/asumaran.asmeta`, or `HERDR_PLUGIN_STATE_DIR`). asgoto,
 asgotoissues and asgotopr read that file, so the sidebar and the pickers show
 the same PRs in the same state. A checkout whose `origin` is a fork finds its
 PRs in the `upstream` remote.
@@ -76,7 +92,7 @@ default  English
 ```
 
 The owner is the one the repo's PRs are opened in: the `upstream` of a fork,
-else the `origin`. The file is read on every run, so a change needs no server
+else the `origin`. The file is read on every run, so a change needs no
 restart; the descriptors of the workspaces it affects are written again on
 their next refresh.
 
@@ -89,6 +105,12 @@ a space the most urgent one shows. It needs `asmeta --hook` as an async command
 hook in Claude Code's `settings.json`, for `UserPromptSubmit`, `PreToolUse`,
 `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `Notification`, `Stop`,
 `StopFailure` and `SessionEnd`; without the hooks both tokens stay empty.
+
+The hook needs `HERDR_ENV=1` and `HERDR_PANE_ID`. In a Herdr Desktop terminal
+that is `hc:<terminal>`: herdr is not called, and the state goes to
+`turns/desktop-<terminal>:p1.json` in `~/.local/state/herdr-desktop` (or
+`HERDR_PLUGIN_STATE_DIR`), as `{"kind", "text", "at", ...}` with the kinds
+above. The id `desktop-<terminal>:p1` names the same terminal.
 
 With `on` in `~/.config/asmeta/pending`, `stopped: not checked` becomes
 `pending: <first> (+N)` or `stopped: nothing known pending` a few seconds after
@@ -110,7 +132,7 @@ whole id), `$stop` and `$stop_kind` (above), and `$gone` ("deleted" on a space w
 removed; the rest of its row is kept as last published, the session cleared,
 with the ticket and PR recovered from local files when missing). The last
 published set of each space is also in `published/<workspace id>.json` of the
-plugin's state directory, for other tools to read.
+state directory, for other tools to read.
 
 `asmeta --folders <dir>...` is for checkouts no workspace is open on: it
 refreshes the tickets and PRs of those directories and writes the descriptor of

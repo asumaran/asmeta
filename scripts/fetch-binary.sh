@@ -1,24 +1,23 @@
 #!/bin/sh
-# fetch-binary.sh — the plugin's [[build]] command: provision ./asmeta without
-# requiring a Go toolchain.
+# fetch-binary.sh — provision ./asmeta in a checkout without requiring a Go
+# toolchain.
 #
-# Downloads the prebuilt binary attached to the GitHub release matching the
-# manifest's version (so an install pinned with --ref gets the binary that
-# matches that checkout), and falls back to building from source when there is
-# no usable asset (unsupported platform, missing release) or the download
-# fails. Exits non-zero only when neither path works, which aborts the plugin
-# install.
+# Downloads the prebuilt binary attached to the GitHub release on top of
+# CHANGELOG.md (the last one this checkout contains), and falls back to
+# building from source when there is no usable asset (unsupported platform,
+# missing release) or the download fails. Exits non-zero only when neither path
+# works. Commits after that release are not in the downloaded binary.
 #
 # Set ASMETA_BUILD_FROM_SOURCE=1 to skip the download and always compile
 # locally (for users who prefer not to run prebuilt binaries):
-#   ASMETA_BUILD_FROM_SOURCE=1 herdr plugin install asumaran/asmeta
+#   ASMETA_BUILD_FROM_SOURCE=1 scripts/fetch-binary.sh
 set -eu
 
 cd "$(dirname "$0")/.."
 
-VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' herdr-plugin.toml)"
+VERSION="$(sed -n 's/^## v\([0-9][0-9.]*\) .*/\1/p' CHANGELOG.md | head -n 1)"
 if [ -z "$VERSION" ]; then
-  echo "fetch-binary: could not read version from herdr-plugin.toml" >&2
+  echo "fetch-binary: could not read a version from CHANGELOG.md" >&2
   exit 1
 fi
 

@@ -4,14 +4,19 @@ Guidance for working in this repository.
 
 ## What this is
 
-`asmeta` is a herdr plugin with no pane: herdr runs it from hooks (server
-startup, `workspace.created`, `worktree.opened`, `workspace.focused`,
-`workspace.renamed`, `pane.agent_status_changed`) and actions, Claude Code runs
-it from its own hooks (`asmeta --hook`), and it reports Space sidebar tokens for each
+`asmeta` is a standalone command with no screen. Two entries feed Herdr Desktop,
+neither needing herdr: Claude Code runs `asmeta --hook` from its own hooks, and
+the app's sidebar (the user's dotfiles) runs `asmeta --folders`.
+
+It was a herdr plugin until v0.17.0. The manifest is gone, so nothing runs on
+herdr's events (server startup, `workspace.created`, `worktree.opened`,
+`workspace.focused`, `workspace.renamed`, `pane.agent_status_changed`) any
+more, but the code that handles them stays and works by hand against a
+running server (`asmeta --all`): it reports Space sidebar tokens for each
 workspace (`$title`, `$desc`, `$ticket`, `$ticket_state`, `$ticket_state_name`, `$ticket_state_linear`, `$ticket_state_jira`, `$ticket_priority`, `$ticket_url`, `$sep`, `$pr_num`, `$pr_status`, `$pr_checks`, `$coder`,
 `$parent`, `$pr`, `$pr_state`, `$pr_url`, `$ref`, `$harness`, `$harness_ref`,
 `$session`, `$session_id`, `$gone`, `$stop`, `$stop_kind`), then sorts each repo's linked worktrees by parent ticket, ticket and
-PR. It is part of the `as` family of herdr plugins (asgoto, asgotopr,
+PR. It is part of the `as` family of tools (asgoto, asgotopr,
 asgotoissues...); asgoto searches its `$desc` token.
 
 It started as a bash script in the user's dotfiles; the Go port kept its
@@ -39,8 +44,7 @@ from the bash prompt and keys (`promptVersion` 2).
   per-account backoff after a rate limit, returns the workspaces whose PR
   changed so they are published again). Triggers: startup, created, opened
   and renamed always query; focus only when a branch is missing or older than
-  the focus throttle; `--force` and `--prs` (the `refresh-prs` action asgoto
-  invokes) always.
+  the focus throttle; `--force` and `--prs` always.
 - `folders.go`: `--folders <dir>...`, run by Herdr Desktop's sidebar (the user's
   dotfiles): refreshes the stale ticket and PR caches of those checkouts, with
   no workspace needed. The TUI's workspaces join the PR query and the ones that
@@ -70,7 +74,8 @@ from the bash prompt and keys (`promptVersion` 2).
   `herdr agent list` call (`sessionFor`: the `claude` agent with the highest
   `state_change_seq`).
 - `turn.go`: why the space's Claude agent stopped (`$stop`, `$stop_kind`):
-  `runHook` (`--hook`, a Claude Code hook's JSON on stdin), `runStatus`
+  `runHook` (`--hook`, a Claude Code hook's JSON on stdin),
+  `handleDesktopHook` (the same for a Desktop terminal, only the file), `runStatus`
   (`--status`, herdr's `pane.agent_status_changed`), the mapping
   (`turnState.next`, `turnState.withStatus`), `refreshStops` (every regular
   run, before any network work).
@@ -142,8 +147,8 @@ without a migration, or every descriptor is generated again.
 - The language is per workspace: the language map's row for the owner of its
   repo (the owner its PRs are opened in: the `upstream` of a fork, else the
   `origin`), else the map's `default` line, else `ASMETA_LANG`, else English.
-  The map is a file because herdr runs the plugin with the server's
-  environment: a variable changes only with a server restart. The plan
+  The map is a file because what starts asmeta may have an old
+  environment: a variable changes only when that restarts. The plan
   carries the language (`aiPlan.spanish`) so the retry of a too-long answer
   speaks it too.
 - The descriptor sums up titles, in this order of what exists: the PR title,
@@ -248,6 +253,12 @@ without a migration, or every descriptor is generated again.
   dialog only when herdr had seen it blocked (`Seen`): herdr knows dialogs by
   their text and may miss one. A background task that wakes the agent is a
   plain UserPromptSubmit.
+- `HERDR_PANE_ID=hc:<terminal>` is a Herdr Desktop terminal. It writes
+  `turns/desktop-<terminal>:p1.json` in `~/.local/state/herdr-desktop` (unless
+  `HERDR_PLUGIN_STATE_DIR` says otherwise) and never runs herdr. The dotfiles'
+  `turns.js` reads that file: the name, `kind`, `text`, `at` and `dialog` are a
+  contract. The id `desktop-<terminal>:p1`, which the dotfiles' `desktop-turn.sh`
+  makes up, is the same pane.
 - The `turns/` lock is never held across a herdr call. Reports are ordered by
   `--seq`, taken before the files are read; a failed one leaves
   `turns/<workspace id>.unpublished` and the next event reports again. On
@@ -311,8 +322,9 @@ go vet ./... && go test ./...
 HERDR_PLUGIN_STATE_DIR=/tmp/s/asumaran.asmeta ./asmeta <id>   # scratch state dir (prs.json is a sibling of the state dir)
 ```
 
-Local dev: `herdr plugin link "$PWD"` and `go build -o asmeta .` (link does not
-run `[[build]]`).
+Install: a release asset, `go install github.com/asumaran/asmeta@latest` or, in a
+checkout, `scripts/fetch-binary.sh` (README). The user's `~/.local/bin/asmeta`
+links to the binary of the main checkout.
 
 ## Commits & releases
 

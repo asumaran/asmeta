@@ -12,6 +12,8 @@
 #
 # The CHANGELOG entry and the GitHub release notes are generated automatically
 # from the commit subjects since the previous tag — nothing to write by hand.
+# A repository without herdr-plugin.toml (a standalone tool) has no manifest to
+# sync: its version is the tag and the top entry of the CHANGELOG.
 # `--demo` also re-records the README demo GIF (docs/demo.gif) with asdemokit's
 # `asdemo record`, after the manifest version is synced so the recorded popup
 # carries the new version; the refreshed GIF rides the release commit. It needs
@@ -39,7 +41,7 @@ for arg in "$@"; do
   case "$arg" in
     --no-push) DO_PUSH=false ;;
     --demo)    DO_DEMO=true ;;
-    -h|--help) sed -n '2,28p' "$SELF" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$SELF" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*)        echo "unknown argument: $arg" >&2; exit 2 ;;
     *)         VERSION="$arg" ;;
   esac
@@ -81,8 +83,12 @@ go test ./...
 # --- sync the manifest ------------------------------------------------------
 # Before the recording, so the recorded popup carries the version being
 # released. Through a temp file: `sed -i` is not portable between BSD and GNU.
-sed -E "s/^version = \".*\"/version = \"${VERSION}\"/" herdr-plugin.toml > herdr-plugin.toml.tmp
-mv herdr-plugin.toml.tmp herdr-plugin.toml
+restore_manifest() { :; }
+if [ -f herdr-plugin.toml ]; then
+  sed -E "s/^version = \".*\"/version = \"${VERSION}\"/" herdr-plugin.toml > herdr-plugin.toml.tmp
+  mv herdr-plugin.toml.tmp herdr-plugin.toml
+  restore_manifest() { git checkout -- herdr-plugin.toml; }
+fi
 
 # --- re-record the README demo GIF (opt-in) ---------------------------------
 if $DO_DEMO; then
@@ -91,13 +97,13 @@ if $DO_DEMO; then
     demo_bin="$(command -v asdemo || true)"
   fi
   if [ -z "$demo_bin" ]; then
-    git checkout -- herdr-plugin.toml
+    restore_manifest
     echo "error: asdemo not found (github.com/asumaran/asdemokit); put it on PATH or set ASDEMO_BIN." >&2
     exit 1
   fi
   echo "==> Re-recording docs/demo.gif (${demo_bin})..."
   if ! "$demo_bin" record; then
-    git checkout -- herdr-plugin.toml
+    restore_manifest
     git checkout -- docs/demo.gif 2>/dev/null || true
     echo "error: demo recording failed; nothing committed. Fix the demo environment or release without --demo." >&2
     exit 1
@@ -141,7 +147,10 @@ if [ -n "$prev_tag" ] && [ -n "$repo_slug" ]; then
 fi
 
 # --- apply ------------------------------------------------------------------
-git add CHANGELOG.md herdr-plugin.toml
+git add CHANGELOG.md
+if [ -f herdr-plugin.toml ]; then
+  git add herdr-plugin.toml
+fi
 if $DO_DEMO; then
   git add docs/demo.gif # rides the release commit
 fi
