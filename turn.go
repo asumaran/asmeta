@@ -13,6 +13,10 @@ package main
 //	                 interrupts a turn, nor for some of its dialogs;
 //	                 herdr sees all of them on the screen.
 //
+// A Herdr Desktop terminal (HERDR_PANE_ID=hc:<terminal>) has the same rules but
+// nothing to report to: the app reads the state file itself (desktopPane), so
+// its hooks never run herdr.
+//
 // Each pane keeps its last state in turns/<pane id>.json. The workspace shows
 // the most urgent of its panes as $stop (the text) and $stop_kind, reported
 // under a source of their own (turnSource), so they never mix with the
@@ -489,6 +493,38 @@ func stopText(prefix, what string) string {
 	return s
 }
 
+// ---- Herdr Desktop ----
+
+const (
+	desktopID     = "hc:"
+	desktopPrefix = "desktop-"
+)
+
+// desktopPane is the pane a Desktop terminal plays ("desktop-t7:p1" for
+// "hc:t7"), each one in a workspace of its own. The app's sidebar reads
+// turns/desktop-<terminal>:p1.json, so the name is a contract. Any other id,
+// also one already in that form, comes back as it is.
+func desktopPane(id string) string {
+	if terminal, ok := strings.CutPrefix(id, desktopID); ok {
+		return desktopPrefix + terminal + ":p1"
+	}
+	return id
+}
+
+// onDesktop says whether a pane is a Desktop terminal. herdr's own workspace
+// ids have no dash.
+func onDesktop(pane string) bool { return strings.HasPrefix(pane, desktopPrefix) }
+
+// desktopStateDir is where the app's sidebar looks for the turns when no state
+// directory is injected. It ignores XDG_STATE_HOME, as its reader does.
+func desktopStateDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".local", "state", "herdr-desktop")
+}
+
 // ---- the files: one per pane, one lock per workspace ----
 
 var rePane = regexp.MustCompile(`^[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$`)
@@ -764,8 +800,29 @@ func runHook(stdin io.Reader) int {
 	if p.AgentID != "" || p.SessionID == "" || !rePane.MatchString(pane) {
 		return 0
 	}
-	handleHook(pane, p, now)
+	if strings.HasPrefix(pane, desktopID) && os.Getenv("HERDR_PLUGIN_STATE_DIR") == "" {
+		if stateDir = desktopStateDir(); stateDir == "" {
+			logf("no home directory for the Desktop turn state")
+			return 0
+		}
+	}
+	if pane = desktopPane(pane); onDesktop(pane) {
+		handleDesktopHook(pane, p, now)
+	} else {
+		handleHook(pane, p, now)
+	}
 	return 0
+}
+
+// handleDesktopHook applies a hook of the agent in a Desktop terminal: only
+// the state file, with no herdr to ask or to tell. No pending list either,
+// whose only outlet is $stop.
+func handleDesktopHook(pane string, p hookPayload, now time.Time) {
+	// As in handleHook, most events change nothing and need no lock.
+	if _, changed := readTurn(pane).next(p, now); !changed {
+		return
+	}
+	updateTurn(pane, func(t turnState) (turnState, turnChange) { return saveIf(t.next(p, now)) })
 }
 
 // handleHook applies a hook of the agent that started in pane.

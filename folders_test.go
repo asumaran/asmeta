@@ -326,3 +326,27 @@ func TestFoldersKeepQueueWithoutHerdr(t *testing.T) {
 		t.Errorf("%d workspaces queued, want 2", len(left))
 	}
 }
+
+// On a machine with no herdr at all, not just one that does not answer.
+func TestFoldersWithoutHerdrInstalled(t *testing.T) {
+	_, tree, calls := folderSetup(t, tagged)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HERDR_BIN_PATH", "")
+	t.Setenv("PATH", bin)
+	if list, err := workspaceList(); err == nil || len(list.Result.Workspaces) != 0 {
+		t.Fatalf("list = %+v, err = %v", list, err)
+	}
+	if code := runFolders([]string{tree}); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if rec, ok := readFolder(t, tree); !ok || rec.Desc != "Una cosa corta" || *calls != 1 {
+		t.Errorf("record = %+v %v, %d calls", rec, ok, *calls)
+	}
+}

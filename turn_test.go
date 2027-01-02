@@ -611,3 +611,107 @@ func TestRefreshStops(t *testing.T) {
 		t.Errorf("herdr unreadable: %v", turnPanes("w1"))
 	}
 }
+
+// noHerdr leaves no herdr to run, and fails the test if a hook tries.
+func noHerdr(t *testing.T) {
+	t.Helper()
+	fakeTurns(t)
+	t.Setenv("HERDR_BIN_PATH", "")
+	t.Setenv("PATH", t.TempDir())
+	turnHerdr = func(_ time.Duration, args ...string) ([]byte, error) {
+		t.Errorf("herdr %v must not run", args)
+		return nil, errors.New("no herdr")
+	}
+}
+
+// turnFiles are the names in the turns directory of a state dir.
+func turnFiles(t *testing.T, dir string) string {
+	t.Helper()
+	entries, _ := os.ReadDir(filepath.Join(dir, "turns"))
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return strings.Join(names, " ")
+}
+
+// A Desktop terminal's turn is only its state file, under the name the app's
+// sidebar reads.
+func TestDesktopHook(t *testing.T) {
+	noHerdr(t)
+	t.Setenv("HERDR_PANE_ID", "hc:probe")
+	run1("UserPromptSubmit", "")
+	if got := readTurn("desktop-probe:p1"); got.Kind != turnWorking {
+		t.Errorf("after a prompt: %+v", got)
+	}
+	run1("PreToolUse", bashInput)
+	run1("Stop", `"last_assistant_message":"Should I continue?"`)
+	if got := readTurn("desktop-probe:p1"); got.Kind != turnUser || got.Text != "needs you: Should I continue?" {
+		t.Errorf("after a question: %+v", got)
+	}
+	// Another terminal has a lock of its own.
+	t.Setenv("HERDR_PANE_ID", "hc:t2")
+	run1("UserPromptSubmit", "")
+	if got := turnFiles(t, stateDir); got != "desktop-probe.lock desktop-probe:p1.json desktop-t2.lock desktop-t2:p1.json" {
+		t.Errorf("files: %s", got)
+	}
+}
+
+// The id desktop-turn.sh makes up for the terminal is the same pane.
+func TestDesktopHookLegacyID(t *testing.T) {
+	noHerdr(t)
+	t.Setenv("HERDR_BIN_PATH", "/usr/bin/true")
+	t.Setenv("HERDR_PANE_ID", "desktop-probe:p1")
+	run1("UserPromptSubmit", "")
+	t.Setenv("HERDR_PANE_ID", "hc:probe")
+	run1("Stop", "")
+	if got := readTurn("desktop-probe:p1"); got.Kind != turnStopped {
+		t.Errorf("state: %+v", got)
+	}
+	if got := turnFiles(t, stateDir); got != "desktop-probe.lock desktop-probe:p1.json" {
+		t.Errorf("files: %s", got)
+	}
+}
+
+// With no state dir injected the native id goes where the app looks, not to
+// the directory asmeta's caches are in.
+func TestDesktopHookStateDir(t *testing.T) {
+	noHerdr(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "xdg"))
+	t.Setenv("HERDR_PLUGIN_STATE_DIR", "")
+	t.Setenv("HERDR_PANE_ID", "hc:probe")
+	stateDir = stateDirFor("asmeta")
+	run1("UserPromptSubmit", "")
+	if got := turnFiles(t, filepath.Join(home, ".local", "state", "herdr-desktop")); got != "desktop-probe.lock desktop-probe:p1.json" {
+		t.Errorf("files: %q", got)
+	}
+}
+
+func TestDesktopHookIgnores(t *testing.T) {
+	noHerdr(t)
+	for _, id := range []string{"hc:", "hc:../x", "hc:a:b"} {
+		t.Setenv("HERDR_PANE_ID", id)
+		run1("UserPromptSubmit", "")
+	}
+	if got := turnFiles(t, stateDir); got != "" {
+		t.Errorf("files: %s", got)
+	}
+}
+
+// The pending list only shows in $stop, which Desktop does not have.
+func TestDesktopHookQueuesNoPending(t *testing.T) {
+	noHerdr(t)
+	on := filepath.Join(t.TempDir(), "pending")
+	writeText(on, "on")
+	t.Setenv("ASMETA_PENDING_FILE", on)
+	t.Setenv("HERDR_PANE_ID", "hc:probe")
+	old := startPendingDrain
+	startPendingDrain = func() error { t.Error("a drain started"); return nil }
+	t.Cleanup(func() { startPendingDrain = old })
+	run1("Stop", `"transcript_path":"/x/s1.jsonl"`)
+	if len(pendingQueued()) != 0 {
+		t.Error("a stop was queued")
+	}
+}
