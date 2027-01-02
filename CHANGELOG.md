@@ -1,3 +1,10 @@
+## v0.18.0 (2027-01-02)
+
+* ci(release): build without the plugin manifest (5ced7a3)
+* test(hook): pin the turn written under desktop-turn.sh's id (35d5cff)
+* chore: drop the herdr plugin manifest and install standalone (877ca41)
+* feat(hook): take Herdr Desktop's terminal id without herdr (72bf2b7)
+
 ## v0.17.0 (2027-01-02)
 
 * test(tokens): pin that the Coder's own branch is enough for the mark (52b0555)
